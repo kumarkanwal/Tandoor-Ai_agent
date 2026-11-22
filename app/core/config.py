@@ -1,0 +1,28 @@
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=PROJECT_ROOT / ".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    database_url: SecretStr | None = None
+
+    # Cohere: one key for embeddings + chat LLM
+    embedding_api_key: SecretStr | None = None
+    embedding_model: str = "embed-v4.0"
+    embedding_dimensions: int = 1024
+    llm_model: str = "command-a-03-2025"
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return Settings()
