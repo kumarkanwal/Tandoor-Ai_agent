@@ -19,7 +19,10 @@ TOOL_CALL_RESPONSE = {
             {
                 "id": "call_1",
                 "type": "function",
-                "function": {"name": "find_menu_items", "arguments": '{"name": "biryani"}'},
+                "function": {
+                    "name": "find_menu_items",
+                    "arguments": '{"name": "biryani"}',
+                },
             }
         ],
     },
@@ -38,7 +41,15 @@ FINAL_RESPONSE = {
 def fake_cohere(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
     """Real Cohere SDK, fake HTTP server: checks our request/response handling."""
     requests: list[dict] = []
-    responses = iter([TOOL_CALL_RESPONSE, FINAL_RESPONSE])
+    classification = {
+        "id": "r0",
+        "finish_reason": "COMPLETE",
+        "message": {
+            "role": "assistant",
+            "content": [{"type": "text", "text": '["restaurant_information"]'}],
+        },
+    }
+    responses = iter([classification, TOOL_CALL_RESPONSE, FINAL_RESPONSE])
 
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(json.loads(request.content))
@@ -49,6 +60,13 @@ def fake_cohere(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
         httpx_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
     )
     monkeypatch.setattr(agent, "get_cohere_client", lambda: client)
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        agent,
+        "get_settings",
+        lambda: SimpleNamespace(openrouter_api_key=None, llm_model="test-model"),
+    )
     return requests
 
 
@@ -61,9 +79,11 @@ async def test_agent_calls_tool_then_answers(
     result = await agent.run_agent(AsyncMock(), "How much is biryani?")
 
     assert result.reply == "Chicken Biryani is PKR 420."
-    assert result.tools_used == [{"tool": "find_menu_items", "arguments": '{"name": "biryani"}'}]
+    assert result.tools_used == [
+        {"tool": "find_menu_items", "arguments": '{"name": "biryani"}'}
+    ]
     run_tool.assert_awaited_once()
-    second_request = fake_cohere[1]["messages"]
+    second_request = fake_cohere[2]["messages"]
     assert second_request[-2]["tool_calls"][0]["id"] == "call_1"
     assert second_request[-1]["role"] == "tool"
     assert second_request[-1]["tool_call_id"] == "call_1"
@@ -80,13 +100,18 @@ async def test_chat_endpoint_returns_reply(monkeypatch: pytest.MonkeyPatch) -> N
     app.dependency_overrides[get_session] = fake_session
     try:
         transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://test"
+        ) as client:
             response = await client.post("/api/v1/chat", json={"message": "Hi"})
     finally:
         app.dependency_overrides.clear()
 
     assert response.status_code == 200
-    assert response.json() == {"reply": "Hello!", "tools_used": []}
+    body = response.json()
+    assert body["reply"] == "Hello!"
+    assert body["tools_used"] == []
+    assert body["conversation_id"]
 
 
 async def test_chat_rejects_empty_message() -> None:

@@ -9,6 +9,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.ai.retriever import search_documents
 from app.ai.tools.branches import list_branches
 from app.ai.tools.menu import check_availability, find_menu_items, get_recipe
+from app.ai.tools.workflows import (
+    get_order_status,
+    prepare_order,
+    recommend_items,
+    record_complaint,
+)
 
 ToolFunction = Callable[..., Awaitable[Any]]
 
@@ -18,6 +24,10 @@ TOOL_FUNCTIONS: dict[str, ToolFunction] = {
     "check_availability": check_availability,
     "get_recipe": get_recipe,
     "list_branches": list_branches,
+    "prepare_order": prepare_order,
+    "get_order_status": get_order_status,
+    "record_complaint": record_complaint,
+    "recommend_items": recommend_items,
 }
 
 
@@ -27,7 +37,11 @@ def _schema(name: str, description: str, properties: dict, required: list[str]) 
         "function": {
             "name": name,
             "description": description,
-            "parameters": {"type": "object", "properties": properties, "required": required},
+            "parameters": {
+                "type": "object",
+                "properties": properties,
+                "required": required,
+            },
         },
     }
 
@@ -59,11 +73,60 @@ TOOL_SCHEMAS = [
     ),
     _schema(
         "get_recipe",
-        "Ingredients and quantity per portion for a dish.",
+        "Ingredient names for a dish.",
         {"item_name": {"type": "string"}},
         ["item_name"],
     ),
     _schema("list_branches", "Branch names, addresses, hours and seating.", {}, []),
+    _schema(
+        "prepare_order",
+        "Prepare a pickup or delivery order for customer review. Never claim an order is placed by this tool. Ask the customer to reply exactly CONFIRM ORDER to place it.",
+        {
+            "branch": {"type": "string"},
+            "items": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "menu_code": {"type": "string"},
+                        "quantity": {"type": "integer"},
+                    },
+                    "required": ["menu_code", "quantity"],
+                },
+            },
+            "customer_name": {"type": "string"},
+            "phone": {"type": "string"},
+            "fulfillment": {"type": "string", "enum": ["pickup", "delivery"]},
+            "address": {"type": "string"},
+        },
+        ["branch", "items", "customer_name", "phone", "fulfillment"],
+    ),
+    _schema(
+        "get_order_status",
+        "Look up the stored status of an order by its full reference.",
+        {"reference": {"type": "string"}},
+        ["reference"],
+    ),
+    _schema(
+        "record_complaint",
+        "Record a complaint when the customer asks to submit it. This does not notify staff.",
+        {
+            "description": {"type": "string"},
+            "contact": {"type": "string"},
+            "order_reference": {"type": "string"},
+        },
+        ["description"],
+    ),
+    _schema(
+        "recommend_items",
+        "Find available candidates at a branch: alternatives share a category; pairings are possible sides or drinks. Respect customer preferences and do not claim guaranteed suitability.",
+        {
+            "item_code": {"type": "string"},
+            "branch": {"type": "string"},
+            "mode": {"type": "string", "enum": ["alternative", "pairing"]},
+        },
+        ["item_code", "branch", "mode"],
+    ),
 ]
 
 

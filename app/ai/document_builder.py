@@ -47,6 +47,12 @@ async def _menu_documents(session: AsyncSession) -> list[DocumentDraft]:
                 f"Category: {item.category or 'Uncategorised'}",
                 f"Price: {price}",
                 f"Description: {item.description or 'No description'}",
+                f"Serves: {item.serves_persons}",
+                f"Preparation minutes: {item.prep_time_minutes if item.prep_time_minutes is not None else 'unknown'}",
+                f"Course: {item.course or 'unknown'}",
+                f"Spice level: {item.spice_level if item.spice_level is not None else 'unknown'}",
+                f"Vegetarian: {'yes' if item.is_vegetarian else 'no'}",
+                f"Featured: {'yes' if item.is_featured else 'no'}",
                 f"Branch availability: {', '.join(availability.get(item.id, [])) or 'unknown'}",
             ]
         )

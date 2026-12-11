@@ -59,8 +59,9 @@ def test_alembic_configuration_uses_project_migration_directory() -> None:
 
 
 def test_all_model_tables_are_available_to_alembic() -> None:
-    assert len(models.__all__) == len(EXPECTED_TABLES)
-    assert set(SQLModel.metadata.tables) == EXPECTED_TABLES
+    all_tables = EXPECTED_TABLES | {"customer_order", "customer_order_item", "complaint", "menu_pairing"}
+    assert len(models.__all__) == len(all_tables)
+    assert set(SQLModel.metadata.tables) == all_tables
 
 
 def test_initial_revision_contains_all_tables_and_no_destructive_upgrade_ops() -> None:

@@ -26,10 +26,14 @@ EXPECTED_TABLES = {
     "ingredient",
     "menu_availability",
     "menu_item",
+    "menu_pairing",
     "recipe_item",
     "restaurant_document",
     "stock_movement",
     "supplier",
+    "customer_order",
+    "customer_order_item",
+    "complaint",
 }
 
 

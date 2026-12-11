@@ -6,6 +6,7 @@ from app.api.v1.routes.ingredients import router as ingredients_router
 from app.api.v1.routes.menu_availability import router as menu_availability_router
 from app.api.v1.routes.menu_items import router as menu_items_router
 from app.api.v1.routes.recipe_items import router as recipe_items_router
+from app.api.v1.routes.staff_workflows import router as staff_workflows_router
 from app.api.v1.routes.suppliers import router as suppliers_router
 
 router = APIRouter(prefix="/api/v1")
@@ -16,3 +17,4 @@ router.include_router(menu_items_router)
 router.include_router(menu_availability_router)
 router.include_router(recipe_items_router)
 router.include_router(chat_router)
+router.include_router(staff_workflows_router)

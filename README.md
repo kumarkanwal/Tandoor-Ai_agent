@@ -82,9 +82,20 @@ DATABASE_URL=postgresql://USER:PASSWORD@HOST/DATABASE?sslmode=require
 EMBEDDING_API_KEY=your-cohere-key
 EMBEDDING_MODEL=embed-v4.0
 LLM_MODEL=command-a-03-2025
+OPENROUTER_API_KEY=your-openrouter-key
+OPENROUTER_MODEL=liquid/lfm-3-1.7b:free
+GROQ_API_KEY=your-groq-key
+GROQ_MODEL=llama-3.3-70b-versatile
+STAFF_API_KEY=choose-a-long-random-secret
 ```
 
 > ⚠️ Never commit `.env` or share its contents.
+
+When `GROQ_API_KEY` is set, chat and intent classification use the selected Groq
+model. Otherwise, if `OPENROUTER_API_KEY` is set, they use OpenRouter; if neither
+key is set, chat falls back to Cohere. Embeddings and semantic
+search still use the Cohere key and embedding model. Restart the server after
+changing `.env`. Free-model availability and rate limits are set by OpenRouter.
 
 ---
 
@@ -122,9 +133,30 @@ uv run uvicorn app.main:app --reload
 ### How it works
 
 1. The guest sends a message.
-2. The LLM decides which tool to call.
-3. The tool reads data from the database.
-4. The LLM writes the final answer using that data.
+2. Input validation rejects blank, oversized, and invalid control-character messages.
+3. The LLM classifies one or more intents (order taking, complaint, order status,
+   restaurant information). The classification is a hint, and can be uncertain.
+4. The assistant uses its instructions and tools to answer or prepare an order.
+5. A reviewed order is saved only after the customer replies `CONFIRM ORDER` in
+   the same conversation. Prices and availability are checked again before saving.
+
+Order drafts and conversation history are held in process memory and reset on
+restart; use a single server process. Orders and complaints are stored in the
+database. The staff endpoints under `/api/v1/staff` require the `X-Staff-Key`
+header matching `STAFF_API_KEY`. Staff can view orders with their items, update
+order statuses, and view complaints. Complaints are not automatically notified
+to staff; staff must check the queue. No payment, delivery dispatch, stock
+reservation, or external POS integration is provided. Use HTTPS and protect the
+staff key when deploying.
+
+Recommendations use available items at the chosen branch. Rice dishes match
+other rice dishes by name; other alternatives share the source item's category.
+Pairing candidates come from side/drink categories or side dish names.
+Categories may be broad or missing, so the assistant should check customer
+preferences and should not promise dietary or allergen suitability. Semantic
+search depends on indexed documents, which can be stale until re-indexed.
+Prompt instructions and input validation are limited guardrails, not a dedicated
+moderation service or a guarantee against prompt injection.
 
 ### Tools
 
@@ -135,6 +167,10 @@ uv run uvicorn app.main:app --reload
 | `check_availability` | Dish availability per branch |
 | `get_recipe` | Ingredients and quantity per portion |
 | `list_branches` | Branch address, hours and seating |
+| `prepare_order` | Validate an order and prepare it for customer confirmation |
+| `get_order_status` | Retrieve the current stored status by order reference |
+| `record_complaint` | Record a complaint in the staff queue |
+| `recommend_items` | Find available alternative or side/drink candidates |
 
 ### Example
 
@@ -204,7 +240,8 @@ uv run pytest
 - [x] Data models and Excel import
 - [x] Menu and inventory APIs
 - [x] Embeddings, vector search and LLM chat with tool calling
-- [ ] Ordering, reservations, complaints and feedback
+- [x] Basic order and complaint records with a staff queue
+- [ ] Payments, delivery dispatch, POS integration and reservations
 - [ ] Chat web UI
 
 ---

@@ -1,5 +1,6 @@
 from datetime import datetime
 from decimal import Decimal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -18,6 +19,12 @@ class MenuItemCreate(BaseModel):
         decimal_places=2,
     )
     is_active: bool = True
+    serves_persons: int = Field(default=1, ge=1)
+    prep_time_minutes: int | None = Field(default=None, ge=0)
+    course: Literal["starter", "main", "side", "bread", "drink", "dessert"] | None = None
+    spice_level: int | None = Field(default=None, ge=0, le=3)
+    is_vegetarian: bool = False
+    is_featured: bool = False
 
 
 class MenuItemUpdate(BaseModel):
@@ -34,12 +41,18 @@ class MenuItemUpdate(BaseModel):
         decimal_places=2,
     )
     is_active: bool | None = None
+    serves_persons: int | None = Field(default=None, ge=1)
+    prep_time_minutes: int | None = Field(default=None, ge=0)
+    course: Literal["starter", "main", "side", "bread", "drink", "dessert"] | None = None
+    spice_level: int | None = Field(default=None, ge=0, le=3)
+    is_vegetarian: bool | None = None
+    is_featured: bool | None = None
 
     @model_validator(mode="after")
     def validate_patch(self) -> "MenuItemUpdate":
         if not self.model_fields_set:
             raise ValueError("At least one field must be provided.")
-        for field in ("menu_code", "name", "is_active"):
+        for field in ("menu_code", "name", "is_active", "serves_persons", "is_vegetarian", "is_featured"):
             if field in self.model_fields_set and getattr(self, field) is None:
                 raise ValueError(f"{field} cannot be null.")
         return self
@@ -55,6 +68,12 @@ class MenuItemRead(BaseModel):
     description: str | None
     price_pkr: Decimal | None
     is_active: bool
+    serves_persons: int
+    prep_time_minutes: int | None
+    course: str | None
+    spice_level: int | None
+    is_vegetarian: bool
+    is_featured: bool
     created_at: datetime
     updated_at: datetime
 

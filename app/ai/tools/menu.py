@@ -66,7 +66,7 @@ async def check_availability(
 
 async def get_recipe(session: AsyncSession, item_name: str) -> list[dict]:
     statement = (
-        select(MenuItem.name, Ingredient.name, RecipeItem.quantity_per_portion, Ingredient.unit)
+        select(MenuItem.name, Ingredient.name)
         .join(RecipeItem, RecipeItem.menu_item_id == MenuItem.id)
         .join(Ingredient, Ingredient.id == RecipeItem.ingredient_id)
         .where(_match_item(item_name))
@@ -74,6 +74,6 @@ async def get_recipe(session: AsyncSession, item_name: str) -> list[dict]:
     )
     rows = await session.execute(statement)
     return [
-        {"item": item, "ingredient": ing, "qty_per_portion": float(qty), "unit": unit}
-        for item, ing, qty, unit in rows
+        {"item": item, "ingredient": ingredient}
+        for item, ingredient in rows
     ]
