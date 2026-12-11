@@ -36,6 +36,20 @@ Imported availability is therefore unknown, not available. In `/docs`, use
 `PATCH /api/v1/menu-availability/{id}` and the `X-Admin-Key` header before trying
 an order. Do this only when the branch has confirmed availability.
 
+For demo data, you can instead set every active item available at both branches,
+or select a branch and item to change their status:
+
+```powershell
+uv run python -m scripts.set_availability --all
+uv run python -m scripts.set_availability --branch PECHS --item MENU001 --unavailable
+uv run python -m scripts.index_documents
+```
+
+`--branch` and `--item` accept codes or unambiguous names. Either filter can be
+omitted to target both branches or all active items respectively. Omit
+`--unavailable` to mark the selected items available. Re-index after changes so
+search documents reflect the updated availability.
+
 ### Trying a dine-in order in `/docs`
 
 1. Call `POST /api/v1/chat/sessions` and copy `session_id`.

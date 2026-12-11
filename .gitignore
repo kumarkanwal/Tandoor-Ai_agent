@@ -7,3 +7,5 @@ __pycache__/
 *.tmp
 *.temp
 *.log
+# Hidden scratch scripts, such as .session-smoke.py and .catalog-count.py
+.*-*.py
