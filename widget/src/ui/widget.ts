@@ -1,8 +1,9 @@
-import { ApiClient, ApiError, type Greeting } from "../api";
+import { ApiClient, ApiError, type CartLine, type Dish, type Greeting } from "../api";
 import type { WidgetConfig } from "../config";
 import { element, renderText } from "../render";
 import { SessionManager } from "../session";
 import { initialState, type DisplayMessage } from "../state";
+import { cartPanel, dishCards, orderCard } from "./cards";
 
 const ICON = "🔥";
 export class Widget {
@@ -18,6 +19,11 @@ export class Widget {
   private sendButton = element("button", "send", "➤");
   private counter = element("span", "counter");
   private branchChip = element("div", "branch-chip");
+  private cartArea = element("div", "cart-area");
+  private cartExpanded = false;
+  private branchName: string | null = null;
+  private undoAction: (() => Promise<void>) | null = null;
+  private undoTimer: ReturnType<typeof setTimeout> | null = null;
   private restoring: Promise<void>;
   private retryText: string | null = null;
   private isOpen = false;
@@ -58,7 +64,7 @@ export class Widget {
     this.list.setAttribute("aria-live", "polite");
     this.notice.type = "button";
     this.notice.hidden = true;
-    this.notice.addEventListener("click", () => { if (this.retryText) { const text = this.retryText; this.retryText = null; void this.send(text); } else this.notice.hidden = true; });
+    this.notice.addEventListener("click", () => { if (this.undoAction) { const undo = this.undoAction; this.undoAction = null; this.notice.hidden = true; void undo(); } else if (this.retryText) { const text = this.retryText; this.retryText = null; void this.send(text); } else this.notice.hidden = true; });
     const form = element("form", "composer");
     this.input.placeholder = "Type your message…";
     this.input.setAttribute("aria-label", "Message");
@@ -69,7 +75,7 @@ export class Widget {
     form.addEventListener("submit", event => { event.preventDefault(); void this.send(); });
     form.append(this.input, this.counter, this.sendButton);
     this.panel.addEventListener("keydown", event => { if (event.key === "Escape") this.close(); });
-    this.panel.append(header, this.list, this.notice, form);
+    this.panel.append(header, this.list, this.cartArea, this.notice, form);
     shell.append(this.panel, launcherWrap);
     this.root.append(shell);
     this.syncInput();
@@ -81,7 +87,7 @@ export class Widget {
       if (previous) {
         this.state.session = previous.state; this.state.cart = previous.state.cart;
         this.state.messages = previous.messages;
-        this.renderMessages();
+        this.renderMessages(); this.renderCart();
         await this.refreshBranch();
       }
     } catch (error) { this.showError(error); }
@@ -92,8 +98,8 @@ export class Widget {
   }
   private applyGreeting(greeting: Greeting): void {
     this.state.messages = [{ role: "assistant", content: greeting.greeting, created_at: new Date().toISOString(), quickReplies: greeting.quick_replies }];
-    this.state.session = null; this.state.cart = null;
-    this.renderMessages();
+    this.state.session = null; this.state.cart = null; this.branchName = null; this.renderCart();
+    this.renderMessages(); this.renderCart();
   }
   async open(): Promise<void> {
     this.isOpen = true; this.panel.hidden = false; this.dot.classList.remove("show");
@@ -110,7 +116,7 @@ export class Widget {
     this.renderMessages();
     if (this.isOpen) { try { this.setBusy(true); await this.create(); } catch (error) { this.showError(error); } finally { this.setBusy(false); } }
   }
-  private setBusy(value: boolean): void { this.state.busy = value; this.input.disabled = value; this.syncInput(); this.renderMessages(); }
+  private setBusy(value: boolean): void { this.state.busy = value; this.input.disabled = value; this.syncInput(); this.renderMessages(); this.renderCart(); }
   private syncInput(): void {
     const remaining = 1000 - this.input.value.length;
     this.counter.textContent = remaining <= 100 ? String(remaining) : "";
@@ -145,8 +151,38 @@ export class Widget {
   }
   private async refreshBranch(): Promise<void> {
     const state = this.state.session;
-    if (!state?.branch_id) { this.branchChip.hidden = true; return; }
-    try { const branch = await this.api.branch(state.branch_id); this.branchChip.textContent = `${branch.name} · ${(state.order_type ?? "").replace("_", "-")}`; this.branchChip.hidden = false; } catch { this.branchChip.hidden = true; }
+    if (!state?.branch_id) { this.branchName = null; this.branchChip.hidden = true; return; }
+    try { const branch = await this.api.branch(state.branch_id); this.branchName = branch.name; this.branchChip.textContent = `${branch.name} · ${(state.order_type ?? "").replace("_", "-")}`; this.branchChip.hidden = false; } catch { this.branchChip.hidden = true; }
+  }
+  private renderCart(): void {
+    this.cartArea.replaceChildren();
+    if (!this.state.cart?.lines.length) return;
+    this.cartArea.append(cartPanel(this.config.apiBase, this.state.cart, this.cartExpanded, this.state.session?.order_type ?? null, () => { this.cartExpanded = !this.cartExpanded; this.renderCart(); }, (line, quantity) => { void this.changeQuantity(line, quantity); }, this.state.busy));
+  }
+  private async addDish(dish: Dish): Promise<void> {
+    if (!this.sessions.id || this.state.busy) return;
+    let askForDetails = false;
+    this.setBusy(true);
+    try { const result = await this.api.add(this.sessions.id, dish.menu_code); this.state.cart = result.cart; this.cartExpanded = true; }
+    catch (error) { if (error instanceof ApiError && error.kind === "details") askForDetails = true; else this.showError(error); }
+    finally { this.setBusy(false); }
+    if (askForDetails) await this.send(`Add 1 ${dish.name}`);
+  }
+  private async changeQuantity(line: CartLine, quantity: number): Promise<void> {
+    if (!this.sessions.id || this.state.busy) return;
+    this.notice.hidden = true; this.undoAction = null;
+    this.setBusy(true);
+    try {
+      const result = quantity === 0 ? await this.api.remove(this.sessions.id, line.menu_code) : await this.api.update(this.sessions.id, line.menu_code, quantity);
+      this.state.cart = result.cart;
+      if (quantity === 0) {
+        const id = this.sessions.id;
+        this.undoAction = async () => { if (this.sessions.id !== id || this.state.busy) return; this.setBusy(true); try { this.state.cart = (await this.api.add(id, line.menu_code)).cart; } catch (error) { this.showError(error); } finally { this.setBusy(false); } };
+        this.notice.textContent = `${line.name} removed. Undo`; this.notice.hidden = false;
+        if (this.undoTimer) clearTimeout(this.undoTimer);
+        this.undoTimer = setTimeout(() => { this.undoAction = null; this.notice.hidden = true; }, 5000);
+      }
+    } catch (error) { this.showError(error); } finally { this.setBusy(false); }
   }
   private renderMessages(): void {
     const atBottom = this.list.scrollHeight - this.list.scrollTop - this.list.clientHeight < 60;
@@ -162,6 +198,8 @@ export class Widget {
     const bubble = element("div", "bubble"); bubble.append(renderText(message.content));
     bubble.title = new Date(message.created_at).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
     content.append(bubble);
+    if (message.dishes?.length) content.append(dishCards(this.config.apiBase, message.dishes, dish => { void this.addDish(dish); }, this.state.busy));
+    if (message.order) content.append(orderCard(message.order, this.state.session, this.branchName, number => { void this.send(`Mera order kahan hai? Order number ${number}`); }));
     if (latest && message.role === "assistant" && message.quickReplies?.length) {
       const replies = element("div", "quick-replies");
       for (const reply of message.quickReplies) { const chip = element("button", "chip", reply); chip.type = "button"; chip.addEventListener("click", () => void this.send(reply)); replies.append(chip); }
