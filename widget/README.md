@@ -38,5 +38,9 @@ the backend. `npm run build` creates `dist/urban-tandoor-widget.js`; `npm test`
 runs the test suite. The backend must allow the demo origin in `ALLOWED_ORIGINS`.
 
 ```html
-<script src="http://localhost:8000/widget/urban-tandoor-widget.js" data-api-base="http://localhost:8000" defer></script>
+<script
+  src="http://localhost:8000/widget/urban-tandoor-widget.js"
+  data-api-base="http://localhost:8000"
+  defer
+></script>
 ```
