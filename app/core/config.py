@@ -17,6 +17,7 @@ class Settings(BaseSettings):
 
     database_url: SecretStr | None = None
     staff_api_key: SecretStr | None = None
+    admin_api_key: SecretStr | None = None
     openrouter_api_key: SecretStr | None = None
     openrouter_model: str = "liquid/lfm-3-1.7b:free"
     groq_api_key: SecretStr | None = None

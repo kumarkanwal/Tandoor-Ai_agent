@@ -163,6 +163,7 @@ SESSION_FUNCTIONS = {
         "place_order",
         "get_order_status",
         "cancel_order",
+        "create_support_ticket",
     )
 }
 _STRING = {"type": "string"}
@@ -260,6 +261,12 @@ SESSION_SCHEMAS = [
         "Cancel a placed order or request staff help for a later order.",
         {"order_number": _STRING, "phone": _STRING, "reason": _STRING},
         ["order_number", "phone", "reason"],
+    ),
+    _schema(
+        "create_support_ticket",
+        "Record a complaint, feedback, staff help or bulk order request.",
+        {"type": _STRING, "message": _STRING, "order_number": _STRING},
+        ["type", "message"],
     ),
     *[
         schema

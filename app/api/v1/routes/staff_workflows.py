@@ -11,6 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.dependencies.database import get_session
 from app.models import Complaint, CustomerOrder, CustomerOrderItem
+from app.services.cart import CartError
+from app.services.orders import transition_order
 
 router = APIRouter(prefix="/staff", tags=["staff"])
 
@@ -64,7 +66,13 @@ async def update_order(
     )
     if not order:
         raise HTTPException(status_code=404, detail="Order not found.")
-    order.status = update.status
+    if order.order_number:
+        try:
+            transition_order(session, order, update.status, "staff")
+        except CartError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+    else:
+        order.status = update.status
     await session.commit()
     return {"reference": order.reference, "status": order.status}
 

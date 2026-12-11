@@ -8,6 +8,7 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.dependencies.admin import require_admin_for_writes
 from app.dependencies.database import get_session
 from app.main import app
 from app.models import MenuAvailability
@@ -50,6 +51,7 @@ async def request(
         yield fake_session
 
     app.dependency_overrides[get_session] = override_session
+    app.dependency_overrides[require_admin_for_writes] = lambda: None
     try:
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(
@@ -59,6 +61,7 @@ async def request(
             return await client.request(method, path, **kwargs)
     finally:
         app.dependency_overrides.pop(get_session, None)
+        app.dependency_overrides.pop(require_admin_for_writes, None)
 
 
 @pytest.mark.parametrize(

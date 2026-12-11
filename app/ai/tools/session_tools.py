@@ -307,3 +307,35 @@ async def cancel_order(ctx: ToolContext, order_number: str, phone: str, reason: 
     from app.services.orders import cancel_order as cancel
 
     return await cancel(ctx.db, ctx.session, order_number, phone, reason)
+
+
+async def create_support_ticket(
+    ctx: ToolContext, type: str, message: str, order_number: str | None = None
+):
+    from app.models import CustomerOrder, SupportTicket
+
+    if type not in {"complaint", "feedback", "staff_help", "bulk_order"}:
+        raise cart.CartError("Choose a valid support request type.")
+    if not message.strip() or len(message) > 2000:
+        raise cart.CartError("Please provide a short description for staff.")
+    order_id = None
+    if order_number:
+        order = await ctx.db.scalar(
+            select(CustomerOrder).where(
+                CustomerOrder.order_number == order_number.strip().upper(),
+                CustomerOrder.session_id == ctx.session.id,
+            )
+        )
+        if not order:
+            raise cart.CartError("That order was not found in this session.")
+        order_id = order.id
+    ticket = SupportTicket(
+        session_id=ctx.session.id, order_id=order_id, type=type, message=message.strip()
+    )
+    ctx.db.add(ticket)
+    await ctx.db.flush()
+    return {
+        "ticket_id": ticket.id,
+        "status": ticket.status,
+        "message": "Your request has been recorded for staff review.",
+    }
