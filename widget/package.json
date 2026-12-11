@@ -8,12 +8,14 @@
     "dev": "vite --open /demo/",
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
+    "test:browser": "node tests/browser-smoke.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
     "jsdom": "^26.1.0",
+    "playwright": "^1.66.0",
     "prettier": "^3.6.0",
     "typescript": "^5.8.3",
     "vite": "^7.0.0",

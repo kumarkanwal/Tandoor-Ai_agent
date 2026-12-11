@@ -8,7 +8,7 @@ import {
 import type { WidgetConfig } from "../config";
 import { element, renderText } from "../render";
 import { SessionManager } from "../session";
-import { initialState, type DisplayMessage } from "../state";
+import { initialState, restoreOrder, type DisplayMessage } from "../state";
 import { cartPanel, dishCards, orderCard } from "./cards";
 
 const ICON = "🔥";
@@ -18,6 +18,7 @@ export class Widget {
   private state = initialState();
   private panel = element("section", "panel");
   private launcher = element("button", "launcher", "💬");
+  private launcherWrap = element("div", "launcher-wrap");
   private dot = element("span", "unread");
   private tooltip = element("span", "launcher-tooltip", "Order here");
   private list = element("div", "messages");
@@ -34,6 +35,10 @@ export class Widget {
   private restoring: Promise<void>;
   private retryText: string | null = null;
   private isOpen = false;
+  private followMessages = true;
+  private renderingMessages = false;
+  private userScrolling = false;
+  private scrollTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private root: ShadowRoot,
@@ -57,8 +62,7 @@ export class Widget {
     } catch {
       /* storage is optional */
     }
-    const launcherWrap = element("div", "launcher-wrap");
-    launcherWrap.append(this.tooltip, this.launcher);
+    this.launcherWrap.append(this.tooltip, this.launcher);
     this.panel.hidden = true;
     this.panel.setAttribute("aria-label", "Restaurant chat");
     const header = element("header", "header");
@@ -82,6 +86,40 @@ export class Widget {
     header.append(avatar, heading, newChat, close);
     this.list.setAttribute("role", "log");
     this.list.setAttribute("aria-live", "polite");
+    const markUserScroll = () => {
+      this.userScrolling = true;
+      if (this.scrollTimer) clearTimeout(this.scrollTimer);
+      this.scrollTimer = setTimeout(() => {
+        this.userScrolling = false;
+      }, 500);
+    };
+    this.list.addEventListener("wheel", markUserScroll, { passive: true });
+    this.list.addEventListener("touchmove", markUserScroll, { passive: true });
+    this.list.addEventListener("pointerdown", (event) => {
+      if (event.target === this.list) markUserScroll();
+    });
+    this.list.addEventListener("keydown", (event) => {
+      if (
+        ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(
+          event.key,
+        )
+      )
+        markUserScroll();
+    });
+    this.list.addEventListener("scroll", () => {
+      if (!this.renderingMessages && this.userScrolling)
+        this.followMessages =
+          this.list.scrollHeight -
+            this.list.scrollTop -
+            this.list.clientHeight <
+          60;
+    });
+    window.addEventListener("resize", () => {
+      if (this.followMessages)
+        requestAnimationFrame(() => {
+          this.list.scrollTop = this.list.scrollHeight;
+        });
+    });
     this.notice.type = "button";
     this.notice.hidden = true;
     this.notice.addEventListener("click", () => {
@@ -123,7 +161,7 @@ export class Widget {
       if (event.key === "Escape") this.close();
     });
     this.panel.append(header, this.list, this.cartArea, this.notice, form);
-    shell.append(this.panel, launcherWrap);
+    shell.append(this.panel, this.launcherWrap);
     this.root.append(shell);
     this.syncInput();
   }
@@ -134,10 +172,17 @@ export class Widget {
       if (previous) {
         this.state.session = previous.state;
         this.state.cart = previous.state.cart;
-        this.state.messages = previous.messages;
+        this.state.messages = previous.messages.map((message) => ({
+          ...message,
+          order:
+            message.role === "assistant"
+              ? restoreOrder(message.content)
+              : undefined,
+        }));
         this.renderMessages();
         this.renderCart();
         await this.refreshBranch();
+        this.renderMessages();
       }
     } catch (error) {
       this.showError(error);
@@ -166,6 +211,7 @@ export class Widget {
   async open(): Promise<void> {
     this.isOpen = true;
     this.panel.hidden = false;
+    this.launcherWrap.hidden = true;
     this.dot.classList.remove("show");
     this.tooltip.hidden = true;
     try {
@@ -186,10 +232,12 @@ export class Widget {
         this.setBusy(false);
       }
     }
+    if (this.isOpen && !this.input.disabled) this.input.focus();
   }
   close(): void {
     this.isOpen = false;
     this.panel.hidden = true;
+    this.launcherWrap.hidden = false;
     this.launcher.setAttribute("aria-label", "Open chat");
     this.launcher.focus();
   }
@@ -252,6 +300,7 @@ export class Widget {
     this.retryText = null;
     this.input.value = "";
     let appended = false;
+    const historySize = this.state.messages.length;
     this.setBusy(true);
     try {
       if (!this.sessions.id) await this.create();
@@ -281,6 +330,16 @@ export class Widget {
         /* reply already succeeded */
       }
     } catch (error) {
+      if (
+        error instanceof ApiError &&
+        error.kind === "network" &&
+        appended &&
+        (await this.recoverTurn(text, historySize))
+      ) {
+        this.input.value = "";
+        this.notice.hidden = true;
+        return;
+      }
       if (appended) this.state.messages.pop();
       this.input.value = text;
       if (error instanceof ApiError && error.kind === "expired") {
@@ -295,6 +354,49 @@ export class Widget {
     } finally {
       this.setBusy(false);
     }
+  }
+  private async recoverTurn(
+    text: string,
+    historySize: number,
+  ): Promise<boolean> {
+    this.notice.textContent = "Connection problem. Checking the last reply…";
+    this.notice.hidden = false;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (attempt) await new Promise((resolve) => setTimeout(resolve, 1500));
+      try {
+        const restored = await this.sessions.restore();
+        if (!restored || restored.messages.length < historySize + 2) continue;
+        const lastUser = restored.messages[restored.messages.length - 2];
+        const lastReply = restored.messages[restored.messages.length - 1];
+        if (
+          lastUser?.role !== "user" ||
+          lastUser.content !== text ||
+          lastReply?.role !== "assistant"
+        )
+          continue;
+        const session =
+          restoreOrder(lastReply.content) &&
+          restored.state.stage !== "ordered" &&
+          this.sessions.id
+            ? await this.api.state(this.sessions.id)
+            : restored.state;
+        this.state.session = session;
+        this.state.cart = session.cart;
+        this.state.messages = restored.messages.map((message) => ({
+          ...message,
+          order:
+            message.role === "assistant"
+              ? restoreOrder(message.content)
+              : undefined,
+        }));
+        if (!this.isOpen) this.dot.classList.add("show");
+        await this.refreshBranch();
+        return true;
+      } catch {
+        /* preserve the draft if recovery cannot reach the server */
+      }
+    }
+    return false;
   }
   private async refreshBranch(): Promise<void> {
     const state = this.state.session;
@@ -407,9 +509,8 @@ export class Widget {
   }
   private renderMessages(): void {
     const scrollTop = this.list.scrollTop;
-    const atBottom =
-      this.list.scrollHeight - this.list.scrollTop - this.list.clientHeight <
-      60;
+    const atBottom = this.followMessages;
+    this.renderingMessages = true;
     this.list.replaceChildren();
     this.state.messages.forEach((message, index) =>
       this.list.append(
@@ -422,6 +523,11 @@ export class Widget {
       this.list.append(typing);
     }
     this.list.scrollTop = atBottom ? this.list.scrollHeight : scrollTop;
+    this.renderingMessages = false;
+    if (atBottom)
+      requestAnimationFrame(() => {
+        if (this.followMessages) this.list.scrollTop = this.list.scrollHeight;
+      });
   }
   private messageNode(message: DisplayMessage, latest: boolean): HTMLElement {
     const row = element("div", `message-row ${message.role}`);

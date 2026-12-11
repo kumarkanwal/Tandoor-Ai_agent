@@ -74,6 +74,22 @@ branch reads remain available; supplier, ingredient and recipe reads require the
 admin key because they contain internal information. All existing CRUD writes
 require the admin key.
 
+### Menu photos and chat widget
+
+Put JPEG, PNG or WebP files in `data/menu_images/` named after a menu code or
+dish-name slug, then run `uv run python -m scripts.attach_menu_images`. Files are
+validated and converted to WebP; generated files in `static/menu/` are ignored by
+Git. A staff user can instead upload through
+`POST /api/v1/admin/menu-items/{id}/image` with `X-Admin-Key` and a multipart
+`file` field, or remove an image using the corresponding DELETE endpoint. Image
+uploads are limited to 5 MB and resized to at most 800 pixels wide.
+
+For the embeddable guest widget, run `npm install` and `npm run dev` in `widget/`.
+The script builds the bundle first; with the backend running, the demo loads it
+from `/widget/urban-tandoor-widget.js`. See [widget/README.md](widget/README.md)
+for the embed tag, API contract and development commands. The localhost Vite
+origins must be included in `ALLOWED_ORIGINS`.
+
 ---
 
 ## Features

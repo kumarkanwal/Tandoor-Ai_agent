@@ -56,3 +56,149 @@ it("sends a greeting quick reply as a guest message", async () => {
   expect(JSON.parse(String(send?.[1]?.body))).toEqual({ message: "🍚 Rice" });
   expect(root.textContent).toContain("🍚 Rice");
 });
+
+it("recovers a saved order after a connection failure without resending", async () => {
+  const receipt =
+    "Your order UTG-PECHS-000123 is placed. Total: PKR 2013.00. Please pay at the counter.";
+  const fetchMock = vi.fn(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/messages") && init?.method === "POST")
+        throw new TypeError("connection lost");
+      const data = url.endsWith("/chat/sessions")
+        ? { session_id: "abc", greeting: "Welcome", quick_replies: [] }
+        : url.endsWith("/messages")
+          ? [
+              {
+                role: "assistant",
+                content: "Welcome",
+                created_at: new Date().toISOString(),
+              },
+              {
+                role: "user",
+                content: "yes",
+                created_at: new Date().toISOString(),
+              },
+              {
+                role: "assistant",
+                content: receipt,
+                created_at: new Date().toISOString(),
+              },
+            ]
+          : url.endsWith("/branches/1")
+            ? { name: "PECHS" }
+            : {
+                session_id: "abc",
+                stage: "ordered",
+                branch_id: 1,
+                order_type: "dine_in",
+                cart: { lines: [], bill: {} },
+              };
+      return new Response(JSON.stringify(data), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    },
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = host.attachShadow({ mode: "open" });
+  const widget = new Widget(root, {
+    apiBase: "http://localhost:8000",
+    title: "Urban",
+    subtitle: "Hello",
+    primaryColor: "#C2410C",
+    position: "right",
+    open: false,
+  });
+  await widget.open();
+  await widget.send("yes");
+  expect(root.querySelector(".order-card")?.textContent).toContain(
+    "UTG-PECHS-000123",
+  );
+  expect((root.querySelector("textarea") as HTMLTextAreaElement).value).toBe(
+    "",
+  );
+  expect(
+    fetchMock.mock.calls.filter(
+      ([url, init]) =>
+        String(url).endsWith("/messages") && init?.method === "POST",
+    ),
+  ).toHaveLength(1);
+});
+
+it("asks through chat when a dish is added before choosing order details", async () => {
+  const fetchMock = vi.fn(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/cart/items"))
+        return new Response('{"code":"order_details_required"}', {
+          status: 409,
+        });
+      const body = url.endsWith("/chat/sessions")
+        ? {
+            session_id: "abc",
+            greeting: "Welcome",
+            quick_replies: ["Find food"],
+          }
+        : url.endsWith("/messages")
+          ? {
+              reply: "Choose a branch",
+              quick_replies: [],
+              stage: "browsing",
+              cart: { lines: [], bill: {} },
+              order: null,
+              suggested_items: [
+                {
+                  menu_code: "M1",
+                  name: "Biryani",
+                  price_pkr: 500,
+                  image_url: null,
+                  serves_persons: 1,
+                  spice_level: 1,
+                  is_vegetarian: false,
+                  course: "main",
+                },
+              ],
+            }
+          : {
+              session_id: "abc",
+              branch_id: null,
+              order_type: null,
+              cart: { lines: [], bill: {} },
+            };
+      return new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    },
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = host.attachShadow({ mode: "open" });
+  const widget = new Widget(root, {
+    apiBase: "http://localhost:8000",
+    title: "Urban",
+    subtitle: "Hello",
+    primaryColor: "#C2410C",
+    position: "right",
+    open: false,
+  });
+  await widget.open();
+  await widget.send("Find food");
+  (
+    root.querySelector('[aria-label="Add Biryani"]') as HTMLButtonElement
+  ).click();
+  await vi.waitFor(() => {
+    const calls = fetchMock.mock.calls.filter(
+      ([url, init]) =>
+        String(url).endsWith("/messages") && init?.method === "POST",
+    );
+    expect(calls).toHaveLength(2);
+    expect(JSON.parse(String(calls[1][1]?.body))).toEqual({
+      message: "Add 1 Biryani",
+    });
+  });
+});

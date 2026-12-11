@@ -80,6 +80,27 @@ describe("API client", () => {
     ).rejects.toMatchObject({ kind: "busy" });
     vi.unstubAllGlobals();
   });
+  it("times out a stalled request", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        (_url, options: RequestInit) =>
+          new Promise((_resolve, reject) => {
+            options.signal?.addEventListener("abort", () =>
+              reject(new Error("aborted")),
+            );
+          }),
+      ),
+    );
+    const assertion = expect(
+      new ApiClient("http://localhost", 20_000).create(),
+    ).rejects.toMatchObject({ kind: "network" });
+    await vi.advanceTimersByTimeAsync(20_000);
+    await assertion;
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
 });
 
 describe("session persistence", () => {

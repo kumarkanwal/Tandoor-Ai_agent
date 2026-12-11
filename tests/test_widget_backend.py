@@ -11,6 +11,7 @@ from PIL import Image
 from pydantic import SecretStr
 from sqlalchemy.dialects import postgresql
 
+import app.main as main_module
 from app.ai import agent
 from app.ai.agent import AgentResult
 from app.dependencies.database import get_session
@@ -38,6 +39,25 @@ def test_image_conversion_validates_format_and_resizes() -> None:
         menu_images.convert_image(b"x" * (menu_images.MAX_BYTES + 1))
     with pytest.raises(menu_images.ImageError):
         menu_images.image_path("../unsafe")
+
+
+async def test_widget_bundle_is_served_with_cache_headers(
+    monkeypatch, tmp_path
+) -> None:
+    root = tmp_path / "project"
+    fake_main = root / "app" / "main.py"
+    fake_main.parent.mkdir(parents=True)
+    bundle = root / "widget" / "dist" / "urban-tandoor-widget.js"
+    bundle.parent.mkdir(parents=True)
+    bundle.write_text("window.widgetReady = true;", encoding="utf-8")
+    monkeypatch.setattr(main_module, "__file__", str(fake_main))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.get("/widget/urban-tandoor-widget.js")
+    assert response.status_code == 200
+    assert "window.widgetReady" in response.text
+    assert response.headers["cache-control"] == "public, max-age=3600"
 
 
 async def test_admin_upload_requires_key_and_saves_validated_image(

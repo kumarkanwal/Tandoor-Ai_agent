@@ -25,6 +25,8 @@ def convert_image(data: bytes) -> bytes:
         with Image.open(io.BytesIO(data)) as source:
             if source.format not in ALLOWED:
                 raise ImageError("Only JPEG, PNG and WebP images are accepted.")
+            if source.width * source.height > 40_000_000:
+                raise ImageError("Image dimensions are too large.")
             source.verify()
         with Image.open(io.BytesIO(data)) as source:
             image = ImageOps.exif_transpose(source).convert(

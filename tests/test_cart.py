@@ -32,3 +32,24 @@ async def test_add_to_cart_uses_server_price_and_increments_version(
     assert result == {"item": "Rice", "quantity": 2}
     assert db.add.call_args.args[0].menu_item_id == 10
     assert session.cart_version == 1
+
+
+async def test_cart_button_quantity_change_invalidates_review(monkeypatch) -> None:
+    session = ChatSession(
+        id=uuid4(),
+        branch_id=1,
+        order_type="takeaway",
+        stage="review",
+        cart_version=5,
+        review_version=5,
+    )
+    item = SimpleNamespace(id=10, name="Rice", menu_code="MENU010", price_pkr=500)
+    existing = SimpleNamespace(quantity=1, note=None)
+    monkeypatch.setattr(cart, "resolve_item", AsyncMock(return_value=item))
+    db = Mock()
+    db.scalar = AsyncMock(return_value=existing)
+    db.flush = AsyncMock()
+    await cart.change_cart(db, session, "MENU010", 2, None, "update")
+    assert existing.quantity == 2
+    assert session.cart_version == 6
+    assert session.review_version != session.cart_version

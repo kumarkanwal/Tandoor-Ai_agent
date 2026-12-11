@@ -27,8 +27,15 @@ JSON numbers or decimal strings; the widget displays them without calculating bi
 
 The order result has `order_number`, `status`, `total`, and `payment_method`,
 but no branch or order type; those are taken from restored session state. The
-history endpoint does not persist dish cards or order cards, so restored history
-contains the original text but cannot reconstruct those cards.
+history endpoint does not persist dish cards; restored history contains their
+original text. Order cards can be reconstructed from the backend's deterministic
+placed-order receipt. If a message times out, the widget checks persisted history
+before offering a retry, reducing the chance of repeating a completed action.
+
+In a live demo the model initially supplied `dine-in` to a backend tool that
+expects `dine_in`, so it asked for the branch again. Explicitly specifying the
+`dine_in` order type allowed the flow to proceed; the widget does not alter the
+guest's message or the existing order-details validation.
 
 ## Development
 

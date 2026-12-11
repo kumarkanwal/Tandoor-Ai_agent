@@ -59,7 +59,20 @@ def test_alembic_configuration_uses_project_migration_directory() -> None:
 
 
 def test_all_model_tables_are_available_to_alembic() -> None:
-    all_tables = EXPECTED_TABLES | {"customer_order", "customer_order_item", "complaint", "menu_pairing", "chat_session", "chat_message", "cart_item", "customer", "order_item", "order_status_history", "branch_order_counter", "support_ticket"}
+    all_tables = EXPECTED_TABLES | {
+        "customer_order",
+        "customer_order_item",
+        "complaint",
+        "menu_pairing",
+        "chat_session",
+        "chat_message",
+        "cart_item",
+        "customer",
+        "order_item",
+        "order_status_history",
+        "branch_order_counter",
+        "support_ticket",
+    }
     assert len(models.__all__) == len(all_tables)
     assert set(SQLModel.metadata.tables) == all_tables
 
@@ -98,3 +111,21 @@ def test_alembic_environment_generates_offline_sql_without_a_connection() -> Non
     generated_sql = output_buffer.getvalue()
 
     assert all(f"CREATE TABLE {table} (" in generated_sql for table in EXPECTED_TABLES)
+
+
+def test_image_revision_upgrades_and_downgrades_offline() -> None:
+    revision = ScriptDirectory.from_config(make_alembic_config()).get_revision(
+        "b8c9d0e1f2a3"
+    )
+    assert revision is not None and revision.down_revision == "a7b8c9d0e1f2"
+    for operation, expected in (
+        ("upgrade", "ADD COLUMN image_url"),
+        ("downgrade", "DROP COLUMN image_url"),
+    ):
+        output = StringIO()
+        context = MigrationContext.configure(
+            dialect_name="postgresql", opts={"as_sql": True, "output_buffer": output}
+        )
+        with Operations.context(context):
+            getattr(revision.module, operation)()
+        assert expected in output.getvalue()

@@ -102,12 +102,16 @@ async def change_button_cart(
     try:
         change = await change_cart(db, session, code, quantity, None, mode)
         cart = await view_cart(db, session, get_settings())
-        action = "removed" if change["quantity"] == 0 else "set quantity to"
+        event = (
+            f"Guest removed {change['item']} from the cart using the cart buttons."
+            if change["quantity"] == 0
+            else f"Guest set {change['item']} quantity to {change['quantity']} using the cart buttons."
+        )
         db.add(
             ChatMessage(
                 session_id=session.id,
                 role="event",
-                content=f"Guest {action} {change['quantity']} × {change['item']} using the cart buttons.",
+                content=event,
             )
         )
         session.stage = "cart" if cart["lines"] else "browsing"

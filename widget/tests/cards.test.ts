@@ -65,6 +65,22 @@ describe("cart and dish cards", () => {
     node.querySelector("button")!.click();
     expect(add).toHaveBeenCalledWith(dish);
   });
+  it("replaces a failed photo with a neutral course placeholder", () => {
+    const dish: Dish = {
+      menu_code: "M2",
+      name: "Salad",
+      price_pkr: 100,
+      image_url: "/static/menu/M2.webp",
+      serves_persons: 1,
+      spice_level: 0,
+      is_vegetarian: true,
+      course: "side",
+    };
+    const node = dishCards("http://localhost:8000", [dish], vi.fn(), false);
+    node.querySelector("img")!.dispatchEvent(new Event("error"));
+    expect(node.querySelector("img")).toBeNull();
+    expect(node.textContent).toContain("🥗");
+  });
   it("renders order details and track button", () => {
     const order: Order = {
       order_number: "UTG-PECHS-000123",
