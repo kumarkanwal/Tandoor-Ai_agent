@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 SessionDependency = Annotated[AsyncSession, Depends(get_session)]
 
 
-@router.post("", response_model=ChatResponse)
+@router.post("", response_model=ChatResponse, deprecated=True)
 async def chat(request: ChatRequest, session: SessionDependency) -> ChatResponse:
     conversation_id = request.conversation_id or str(uuid4())
     history = get_history(conversation_id)

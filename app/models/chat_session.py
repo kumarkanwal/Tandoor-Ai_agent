@@ -1,0 +1,31 @@
+from datetime import datetime
+from uuid import UUID, uuid4
+
+from sqlalchemy import JSON, Column, DateTime
+from sqlmodel import Field
+
+from app.models.base import TimestampMixin, utc_now
+
+
+class ChatSession(TimestampMixin, table=True):
+    __tablename__ = "chat_session"
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    branch_id: int | None = Field(default=None, foreign_key="branch.id")
+    order_type: str | None = Field(default=None, max_length=20)
+    party_size: int | None = Field(default=None)
+    language: str | None = Field(default=None, max_length=12)
+    stage: str = Field(default="greeting", max_length=20)
+    status: str = Field(default="active", max_length=20)
+    last_activity_at: datetime = Field(
+        default_factory=utc_now, sa_type=DateTime(timezone=True), nullable=False
+    )
+
+
+class ChatMessage(TimestampMixin, table=True):
+    __tablename__ = "chat_message"
+    id: int | None = Field(default=None, primary_key=True)
+    session_id: UUID = Field(foreign_key="chat_session.id", index=True)
+    role: str = Field(max_length=20)
+    content: str
+    tool_name: str | None = Field(default=None, max_length=100)
+    tool_args: dict | None = Field(default=None, sa_column=Column(JSON, nullable=True))

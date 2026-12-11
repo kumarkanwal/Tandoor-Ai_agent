@@ -69,9 +69,13 @@ async def run_agent(
     session: AsyncSession,
     user_message: str,
     history: list[dict[str, str]] | None = None,
+    state_block: str | None = None,
 ) -> AgentResult:
     settings = get_settings()
-    if (
+    if state_block is not None:
+        client = get_cohere_client()
+        model = settings.llm_model
+    elif (
         getattr(settings, "groq_api_key", None)
         and settings.groq_api_key.get_secret_value().strip()
     ):
@@ -88,7 +92,7 @@ async def run_agent(
         model = settings.llm_model
     intents = await classify_intents(client, model, user_message, history or [])
     messages: list[dict[str, Any]] = [
-        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "system", "content": SYSTEM_PROMPT + ("\nSession state: " + state_block if state_block is not None else "")},
         {
             "role": "system",
             "content": f"Detected request categories: {', '.join(intents) or 'unclear'}. Treat these as hints, address every applicable intent, and ask if unclear. "
@@ -99,9 +103,11 @@ async def run_agent(
     ]
     tools_used: list[dict[str, Any]] = []
     pending_order = None
+    allowed = {"search_restaurant_info", "find_menu_items", "check_availability", "get_recipe", "list_branches"}
+    tool_schemas = TOOL_SCHEMAS if state_block is None else [schema for schema in TOOL_SCHEMAS if schema["function"]["name"] in allowed]
 
     for _ in range(MAX_STEPS):
-        response = await client.chat(model=model, messages=messages, tools=TOOL_SCHEMAS)
+        response = await client.chat(model=model, messages=messages, tools=tool_schemas)
         message = response.message
 
         if not message.tool_calls:
@@ -121,6 +127,8 @@ async def run_agent(
             }
         )
         for call in message.tool_calls:
+            if state_block is not None and call.function.name not in allowed:
+                raise ValueError("Tool unavailable for this session")
             result = await run_tool(
                 session, call.function.name, call.function.arguments
             )

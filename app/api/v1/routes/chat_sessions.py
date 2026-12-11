@@ -1,0 +1,76 @@
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.dependencies.database import get_session
+from app.services import chat_sessions as service
+
+router = APIRouter(prefix="/chat/sessions", tags=["chat sessions"])
+Database = Annotated[AsyncSession, Depends(get_session)]
+
+
+class MessageIn(BaseModel):
+    message: str = Field(min_length=1, max_length=1000, pattern=r"\S")
+
+
+async def load(db: AsyncSession, session_id: UUID):
+    try:
+        return await service.get_session(db, session_id)
+    except service.SessionNotFound as exc:
+        raise HTTPException(404, "Session not found.") from exc
+    except service.SessionExpired as exc:
+        raise HTTPException(410, "Session expired. Please start a new chat.") from exc
+
+
+@router.post("")
+async def create(db: Database):
+    session = await service.create_session(db)
+    return {
+        "session_id": session.id,
+        "greeting": service.GREETING,
+        "quick_replies": service.QUICK_REPLIES,
+    }
+
+
+@router.get("/{session_id}")
+async def restore(session_id: UUID, db: Database):
+    session = await load(db, session_id)
+    return {
+        "session_id": session.id,
+        "stage": session.stage,
+        "language": session.language,
+        "branch_id": session.branch_id,
+        "order_type": session.order_type,
+        "party_size": session.party_size,
+    }
+
+
+@router.get("/{session_id}/messages")
+async def messages(session_id: UUID, db: Database):
+    await load(db, session_id)
+    items = await service.history(db, session_id)
+    return [
+        {"role": item.role, "content": item.content, "created_at": item.created_at}
+        for item in items
+    ]
+
+
+@router.post("/{session_id}/messages")
+async def message(session_id: UUID, request: MessageIn, db: Database):
+    session = await load(db, session_id)
+    try:
+        result = await service.send_message(db, session, request.message)
+    except Exception as exc:
+        await db.rollback()
+        raise HTTPException(
+            503, "Sorry, the assistant is unavailable. Please try again."
+        ) from exc
+    return {
+        "reply": result.reply,
+        "quick_replies": [],
+        "stage": session.stage,
+        "tools_used": result.tools_used,
+    }

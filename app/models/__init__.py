@@ -1,5 +1,6 @@
 from app.models.branch import Branch
 from app.models.branch_stock import BranchStock
+from app.models.chat_session import ChatMessage, ChatSession
 from app.models.customer_workflow import Complaint, CustomerOrder, CustomerOrderItem
 from app.models.import_batch import ImportBatch
 from app.models.ingredient import Ingredient
@@ -14,6 +15,8 @@ from app.models.supplier import Supplier
 __all__ = [
     "Branch",
     "BranchStock",
+    "ChatMessage",
+    "ChatSession",
     "Complaint",
     "CustomerOrder",
     "CustomerOrderItem",

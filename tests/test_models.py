@@ -1,5 +1,6 @@
 from datetime import UTC
 from decimal import Decimal
+from uuid import UUID
 
 from sqlalchemy import Numeric, UniqueConstraint, inspect
 from sqlalchemy.orm import configure_mappers
@@ -22,6 +23,8 @@ from app.models import (
 EXPECTED_TABLES = {
     "branch",
     "branch_stock",
+    "chat_session",
+    "chat_message",
     "import_batch",
     "ingredient",
     "menu_availability",
@@ -58,7 +61,8 @@ def test_each_table_has_an_integer_primary_key() -> None:
         primary_key_columns = list(table.primary_key.columns)
         assert [column.name for column in primary_key_columns] == ["id"]
         assert isinstance(primary_key_columns[0].type.python_type, type)
-        assert primary_key_columns[0].type.python_type is int
+        expected_type = UUID if table.name == "chat_session" else int
+        assert primary_key_columns[0].type.python_type is expected_type
 
 
 def test_foreign_keys_reference_expected_tables() -> None:
