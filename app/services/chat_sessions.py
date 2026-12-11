@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.ai.agent import run_agent
 from app.ai.tools.session_tools import ToolContext
 from app.core.config import get_settings
-from app.models import CartItem, ChatMessage, ChatSession
+from app.models import CartItem, ChatMessage, ChatSession, MenuAvailability, MenuItem
 from app.services.cart import view_cart
 from app.services.orders import confirmation_token, mask_phone_in_text
 
@@ -90,11 +90,17 @@ async def cleanup_expired(db: AsyncSession, idle_hours: int) -> int:
 
 
 async def history(
-    db: AsyncSession, session_id: UUID, limit: int | None = None
+    db: AsyncSession,
+    session_id: UUID,
+    limit: int | None = None,
+    *,
+    include_events: bool = False,
 ) -> list[ChatMessage]:
     statement = select(ChatMessage).where(
         ChatMessage.session_id == session_id,
-        ChatMessage.role.in_(["user", "assistant"]),
+        ChatMessage.role.in_(
+            ["user", "assistant", "event"] if include_events else ["user", "assistant"]
+        ),
     )
     if limit is not None:
         statement = statement.order_by(
@@ -131,7 +137,7 @@ async def send_message(db: AsyncSession, session: ChatSession, text: str):
         for kind in ("pairing", "starter", "drink"):
             offered.setdefault(kind, False)
         session.suggestions_offered = offered
-    messages = await history(db, session.id, 20)
+    messages = await history(db, session.id, 20, include_events=True)
     language = detect_language(text)
     settings = get_settings()
     current_cart = await view_cart(db, session, settings)
@@ -152,7 +158,15 @@ async def send_message(db: AsyncSession, session: ChatSession, text: str):
     result = await run_agent(
         db,
         text,
-        [{"role": item.role, "content": item.content} for item in messages],
+        [
+            {
+                "role": "user" if item.role == "event" else item.role,
+                "content": f"[Cart event] {item.content}"
+                if item.role == "event"
+                else item.content,
+            }
+            for item in messages
+        ],
         state_block=state,
         tool_context=ToolContext(
             session,
@@ -163,6 +177,34 @@ async def send_message(db: AsyncSession, session: ChatSession, text: str):
             session.review_fingerprint,
         ),
     )
+    suggestions = getattr(result, "suggested_items", [])
+    if suggestions:
+        codes = [entry["code"] for entry in suggestions]
+        stmt = select(MenuItem).where(
+            MenuItem.is_active.is_(True), MenuItem.menu_code.in_(codes)
+        )
+        if session.branch_id:
+            stmt = stmt.join(
+                MenuAvailability, MenuAvailability.menu_item_id == MenuItem.id
+            ).where(
+                MenuAvailability.branch_id == session.branch_id,
+                MenuAvailability.is_available.is_(True),
+            )
+        items = {item.menu_code: item for item in (await db.scalars(stmt)).all()}
+        result.suggested_items = [
+            {
+                "menu_code": item.menu_code,
+                "name": item.name,
+                "price_pkr": item.price_pkr,
+                "image_url": item.image_url,
+                "serves_persons": item.serves_persons,
+                "spice_level": item.spice_level,
+                "is_vegetarian": item.is_vegetarian,
+                "course": item.course,
+            }
+            for code in codes
+            if (item := items.get(code)) is not None
+        ][:6]
     if result.review and "confirmation_token" in result.review:
         review_cart = result.review["cart"]
         bill = review_cart["bill"]

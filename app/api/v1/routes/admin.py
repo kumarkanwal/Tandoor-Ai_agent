@@ -2,21 +2,51 @@ from datetime import date
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.dependencies.admin import require_admin
 from app.dependencies.database import get_session
-from app.models import MenuPairing
+from app.models import MenuItem, MenuPairing
 from app.services import admin as service
+from app.services import menu_images
 from app.services.cart import CartError
 
 router = APIRouter(
     prefix="/admin", tags=["admin"], dependencies=[Depends(require_admin)]
 )
 Database = Annotated[AsyncSession, Depends(get_session)]
+
+
+@router.post("/menu-items/{item_id}/image")
+async def upload_menu_image(
+    item_id: int, db: Database, file: Annotated[UploadFile, File()]
+):
+    item = await db.get(MenuItem, item_id)
+    if item is None:
+        raise HTTPException(404, "Menu item not found.")
+    data = await file.read(menu_images.MAX_BYTES + 1)
+    try:
+        await menu_images.save_image(db, item, data)
+    except menu_images.ImageError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    finally:
+        await file.close()
+    return {"menu_code": item.menu_code, "image_url": item.image_url}
+
+
+@router.delete("/menu-items/{item_id}/image")
+async def delete_menu_image(item_id: int, db: Database):
+    item = await db.get(MenuItem, item_id)
+    if item is None:
+        raise HTTPException(404, "Menu item not found.")
+    try:
+        await menu_images.delete_image(db, item)
+    except menu_images.ImageError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"menu_code": item.menu_code, "image_url": None}
 
 
 class StatusIn(BaseModel):

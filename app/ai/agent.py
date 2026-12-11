@@ -65,6 +65,7 @@ class AgentResult:
     pending_order: dict | None = None
     order: dict | None = None
     review: dict | None = None
+    suggested_items: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _text(message: Any) -> str:
@@ -162,6 +163,7 @@ async def run_agent(
     pending_order = None
     placed_order = None
     review = None
+    suggested_items: list[dict[str, Any]] = []
     evidence = [
         state_block or "",
         *(item["content"] for item in history or [] if item.get("role") == "assistant"),
@@ -209,6 +211,7 @@ async def run_agent(
                 pending_order=pending_order,
                 order=placed_order,
                 review=review,
+                suggested_items=suggested_items,
             )
 
         messages.append(
@@ -226,6 +229,22 @@ async def run_agent(
                     tool_context, call.function.name, call.function.arguments
                 )
                 evidence.append(result)
+                if call.function.name in {
+                    "search_menu",
+                    "get_featured_items",
+                    "get_pairings",
+                }:
+                    payload = json.loads(result)
+                    if isinstance(payload, list):
+                        seen = {entry.get("code") for entry in suggested_items}
+                        for entry in payload:
+                            if (
+                                isinstance(entry, dict)
+                                and entry.get("code")
+                                and entry["code"] not in seen
+                            ):
+                                suggested_items.append(entry)
+                                seen.add(entry["code"])
             else:
                 if legacy_safe and call.function.name not in {
                     "search_restaurant_info",
@@ -277,4 +296,5 @@ async def run_agent(
         pending_order=pending_order,
         order=placed_order,
         review=review,
+        suggested_items=suggested_items,
     )

@@ -1,18 +1,22 @@
 import json
 import logging
 import time
+from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.dependencies.database import get_session
 from app.dependencies.rate_limit import limit_message
+from app.models import ChatMessage, ChatSession
 from app.services import chat_sessions as service
-from app.services.cart import view_cart
+from app.services.cart import CartError, change_cart, view_cart
 from app.services.orders import mask_phone_in_text
 
 router = APIRouter(prefix="/chat/sessions", tags=["chat sessions"])
@@ -22,6 +26,15 @@ logger = logging.getLogger(__name__)
 
 class MessageIn(BaseModel):
     message: str = Field(min_length=1, max_length=1000, pattern=r"\S")
+
+
+class CartAdd(BaseModel):
+    menu_code: str = Field(min_length=1, max_length=64)
+    quantity: int = Field(default=1, ge=1, le=20, strict=True)
+
+
+class CartUpdate(BaseModel):
+    quantity: int = Field(ge=0, le=20, strict=True)
 
 
 async def load(db: AsyncSession, session_id: UUID):
@@ -71,6 +84,66 @@ async def messages(session_id: UUID, db: Database):
     ]
 
 
+async def change_button_cart(
+    session_id: UUID, db: AsyncSession, code: str, quantity: int, mode: str
+):
+    await load(db, session_id)
+    session = await db.scalar(
+        select(ChatSession)
+        .where(ChatSession.id == session_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if session is None:
+        raise HTTPException(404, "Session not found.")
+    await load(db, session_id)
+    if not session.branch_id or not session.order_type:
+        return JSONResponse(status_code=409, content={"code": "order_details_required"})
+    try:
+        change = await change_cart(db, session, code, quantity, None, mode)
+        cart = await view_cart(db, session, get_settings())
+        action = "removed" if change["quantity"] == 0 else "set quantity to"
+        db.add(
+            ChatMessage(
+                session_id=session.id,
+                role="event",
+                content=f"Guest {action} {change['quantity']} × {change['item']} using the cart buttons.",
+            )
+        )
+        session.stage = "cart" if cart["lines"] else "browsing"
+        session.last_activity_at = datetime.now(UTC)
+        await db.commit()
+        return {"cart": cart}
+    except CartError as exc:
+        await db.rollback()
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.post("/{session_id}/cart/items", dependencies=[Depends(limit_message)])
+async def add_cart_item(session_id: UUID, request: CartAdd, db: Database):
+    return await change_button_cart(
+        session_id, db, request.menu_code, request.quantity, "add"
+    )
+
+
+@router.patch(
+    "/{session_id}/cart/items/{menu_code}", dependencies=[Depends(limit_message)]
+)
+async def update_cart_item(
+    session_id: UUID, menu_code: str, request: CartUpdate, db: Database
+):
+    return await change_button_cart(
+        session_id, db, menu_code, request.quantity, "update"
+    )
+
+
+@router.delete(
+    "/{session_id}/cart/items/{menu_code}", dependencies=[Depends(limit_message)]
+)
+async def remove_cart_item(session_id: UUID, menu_code: str, db: Database):
+    return await change_button_cart(session_id, db, menu_code, 0, "update")
+
+
 @router.post("/{session_id}/messages", dependencies=[Depends(limit_message)])
 async def message(session_id: UUID, request: MessageIn, db: Database):
     started = time.perf_counter()
@@ -108,5 +181,6 @@ async def message(session_id: UUID, request: MessageIn, db: Database):
         "stage": session.stage,
         "cart": cart,
         "order": result.order,
+        "suggested_items": getattr(result, "suggested_items", []),
         "tools_used": [{"tool": call["tool"]} for call in result.tools_used],
     }

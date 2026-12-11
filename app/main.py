@@ -2,9 +2,12 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.api.routes.health import router as health_router
 from app.api.v1.router import router as api_v1_router
@@ -58,6 +61,38 @@ app.add_middleware(
 
 app.include_router(health_router)
 app.include_router(api_v1_router)
+app.mount(
+    "/static/menu",
+    StaticFiles(directory=str(Path(__file__).resolve().parents[1] / "static" / "menu")),
+    name="menu-images",
+)
+
+
+@app.middleware("http")
+async def cache_widget_assets(request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/static/menu/") and response.status_code == 200:
+        response.headers["Cache-Control"] = "public, max-age=86400"
+    return response
+
+
+@app.get("/widget/urban-tandoor-widget.js", include_in_schema=False)
+def widget_bundle():
+    path = (
+        Path(__file__).resolve().parents[1]
+        / "widget"
+        / "dist"
+        / "urban-tandoor-widget.js"
+    )
+    if not path.is_file():
+        from fastapi import HTTPException
+
+        raise HTTPException(404, "Widget has not been built.")
+    return FileResponse(
+        path,
+        media_type="application/javascript",
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
 
 
 @app.get("/health")

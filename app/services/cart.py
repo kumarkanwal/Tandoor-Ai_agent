@@ -107,6 +107,10 @@ async def view_cart(db: AsyncSession, session: ChatSession, settings: Settings) 
             if item.price_pkr is not None
             else None,
             "note": cart.note,
+            "menu_code": item.menu_code,
+            "image_url": item.image_url,
+            "serves_persons": item.serves_persons,
+            "course": item.course,
         }
         for cart, item in rows
     ]
@@ -150,7 +154,7 @@ async def change_cart(
         session.branch_id if mode == "add" else None,
         active_only=mode == "add",
     )
-    if item.price_pkr is None:
+    if item.price_pkr is None and quantity != 0:
         raise CartError("This item's price is unavailable.")
     row = await db.scalar(
         select(CartItem).where(
@@ -159,6 +163,8 @@ async def change_cart(
     )
     if mode != "add" and row is None:
         raise CartError("That item is not in the cart.")
+    if mode != "add" and quantity > 0:
+        await resolve_item(db, item.menu_code, session.branch_id)
     new_quantity = quantity + (row.quantity if row and mode == "add" else 0)
     if new_quantity > 20:
         raise CartError("The maximum is 20 per item; for larger orders ask staff.")

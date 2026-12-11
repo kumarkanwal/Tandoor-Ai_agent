@@ -9,3 +9,6 @@ __pycache__/
 *.log
 # Hidden scratch scripts, such as .session-smoke.py and .catalog-count.py
 .*-*.py
+static/menu/*
+!static/menu/.gitkeep
+data/menu_images/

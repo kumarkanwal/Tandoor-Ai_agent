@@ -18,6 +18,7 @@ async def get_menu(
             "is_vegetarian": item.is_vegetarian,
             "course": item.course,
             "is_featured": item.is_featured,
+            "image_url": item.image_url,
         }
         for item in items
     ]

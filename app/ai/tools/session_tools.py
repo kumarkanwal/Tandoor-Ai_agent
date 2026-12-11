@@ -52,6 +52,7 @@ def describe(item: MenuItem) -> dict:
         "course": item.course,
         "spice_level": item.spice_level,
         "vegetarian": item.is_vegetarian,
+        "image_url": item.image_url,
     }
 
 

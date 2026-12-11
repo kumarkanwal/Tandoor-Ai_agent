@@ -40,6 +40,7 @@ class MenuItem(TimestampMixin, table=True):
     spice_level: int | None = Field(default=None)
     is_vegetarian: bool = Field(default=False, nullable=False)
     is_featured: bool = Field(default=False, nullable=False)
+    image_url: str | None = Field(default=None, max_length=500)
 
     recipe_items: list["RecipeItem"] = Relationship(back_populates="menu_item")
     availability_records: list["MenuAvailability"] = Relationship(
