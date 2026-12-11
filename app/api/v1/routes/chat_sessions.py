@@ -5,8 +5,10 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.dependencies.database import get_session
 from app.services import chat_sessions as service
+from app.services.cart import view_cart
 
 router = APIRouter(prefix="/chat/sessions", tags=["chat sessions"])
 Database = Annotated[AsyncSession, Depends(get_session)]
@@ -45,6 +47,7 @@ async def restore(session_id: UUID, db: Database):
         "branch_id": session.branch_id,
         "order_type": session.order_type,
         "party_size": session.party_size,
+        "cart": await view_cart(db, session, get_settings()),
     }
 
 
@@ -62,7 +65,7 @@ async def messages(session_id: UUID, db: Database):
 async def message(session_id: UUID, request: MessageIn, db: Database):
     session = await load(db, session_id)
     try:
-        result = await service.send_message(db, session, request.message)
+        result, cart = await service.send_message(db, session, request.message)
     except Exception as exc:
         await db.rollback()
         raise HTTPException(
@@ -72,5 +75,7 @@ async def message(session_id: UUID, request: MessageIn, db: Database):
         "reply": result.reply,
         "quick_replies": [],
         "stage": session.stage,
+        "cart": cart,
+        "order": None,
         "tools_used": result.tools_used,
     }

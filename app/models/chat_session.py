@@ -13,6 +13,13 @@ class ChatSession(TimestampMixin, table=True):
     branch_id: int | None = Field(default=None, foreign_key="branch.id")
     order_type: str | None = Field(default=None, max_length=20)
     party_size: int | None = Field(default=None)
+    scheduled_for: datetime | None = Field(
+        default=None, sa_type=DateTime(timezone=True)
+    )
+    cart_version: int = Field(default=0, nullable=False)
+    suggestions_offered: dict = Field(
+        default_factory=dict, sa_column=Column(JSON, nullable=False)
+    )
     language: str | None = Field(default=None, max_length=12)
     stage: str = Field(default="greeting", max_length=20)
     status: str = Field(default="active", max_length=20)

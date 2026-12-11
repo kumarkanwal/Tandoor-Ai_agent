@@ -7,6 +7,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.retriever import search_documents
+from app.ai.tools import session_tools
 from app.ai.tools.branches import list_branches
 from app.ai.tools.menu import check_availability, find_menu_items, get_recipe
 from app.ai.tools.workflows import (
@@ -141,3 +142,104 @@ async def run_tool(session: AsyncSession, name: str, arguments: str | None) -> s
         await session.rollback()
         return json.dumps({"error": f"{type(exc).__name__}: {exc}"})
     return json.dumps(result or {"result": "No matching records."}, default=str)
+
+
+SESSION_FUNCTIONS = {
+    name: getattr(session_tools, name)
+    for name in (
+        "search_menu",
+        "get_menu_item",
+        "get_featured_items",
+        "get_pairings",
+        "check_serving",
+        "set_order_details",
+        "add_to_cart",
+        "update_cart_item",
+        "remove_from_cart",
+        "view_cart",
+        "record_suggestion",
+    )
+}
+_STRING = {"type": "string"}
+_INTEGER = {"type": "integer"}
+SESSION_SCHEMAS = [
+    _schema(
+        "search_menu",
+        "Search the available menu.",
+        {
+            "query": _STRING,
+            "max_price_pkr": {"type": "number"},
+            "min_spice": _INTEGER,
+            "vegetarian": {"type": "boolean"},
+            "course": _STRING,
+        },
+        ["query"],
+    ),
+    _schema(
+        "get_menu_item",
+        "Get menu item details and ingredient names.",
+        {"name": _STRING},
+        ["name"],
+    ),
+    _schema("get_featured_items", "Find featured dishes.", {"course": _STRING}, []),
+    _schema("get_pairings", "Find available pairings.", {"item": _STRING}, ["item"]),
+    _schema(
+        "check_serving",
+        "Check quantity against party size.",
+        {"item": _STRING, "quantity": _INTEGER, "party_size": _INTEGER},
+        ["item", "quantity"],
+    ),
+    _schema(
+        "set_order_details",
+        "Set branch, order type, party size or scheduled time.",
+        {
+            "order_type": _STRING,
+            "branch": _STRING,
+            "party_size": _INTEGER,
+            "scheduled_for": _STRING,
+        },
+        [],
+    ),
+    _schema(
+        "add_to_cart",
+        "Add an available item to the cart.",
+        {"item": _STRING, "quantity": _INTEGER, "note": _STRING},
+        ["item", "quantity"],
+    ),
+    _schema(
+        "update_cart_item",
+        "Set cart quantity; zero removes it.",
+        {"item": _STRING, "quantity": _INTEGER, "note": _STRING},
+        ["item"],
+    ),
+    _schema("remove_from_cart", "Remove an item.", {"item": _STRING}, ["item"]),
+    _schema("view_cart", "Get the authoritative cart and bill.", {}, []),
+    _schema(
+        "record_suggestion",
+        "Record whether a suggestion was accepted.",
+        {"kind": _STRING, "accepted": {"type": "boolean"}},
+        ["kind", "accepted"],
+    ),
+    *[
+        schema
+        for schema in TOOL_SCHEMAS
+        if schema["function"]["name"] in {"search_restaurant_info", "list_branches"}
+    ],
+]
+
+
+async def run_session_tool(
+    ctx: session_tools.ToolContext, name: str, arguments: str | None
+) -> str:
+    try:
+        params = json.loads(arguments or "{}")
+        async with ctx.db.begin_nested():
+            if name in SESSION_FUNCTIONS:
+                result = await SESSION_FUNCTIONS[name](ctx, **params)
+            elif name in {"search_restaurant_info", "list_branches"}:
+                result = await TOOL_FUNCTIONS[name](ctx.db, **params)
+            else:
+                raise ValueError("Unknown tool")
+        return json.dumps(result, default=str)
+    except (ValueError, TypeError) as exc:
+        return json.dumps({"error": str(exc)})

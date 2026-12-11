@@ -9,7 +9,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.agent import run_agent
+from app.ai.tools.session_tools import ToolContext
+from app.core.config import get_settings
 from app.models import ChatMessage, ChatSession
+from app.services.cart import view_cart
 
 GREETING = "Assalam-o-Alaikum! Welcome to Urban Tandoor & Grill 🔥 Aaj kya khana pasand karenge? Something spicy, rice, ya hamari famous dishes?"
 QUICK_REPLIES = ["🌶️ Something spicy", "🍚 Rice", "⭐ Famous dishes", "📋 Full menu"]
@@ -75,14 +78,22 @@ def detect_language(message: str) -> str:
 
 
 async def send_message(db: AsyncSession, session: ChatSession, text: str):
+    session = await db.scalar(
+        select(ChatSession).where(ChatSession.id == session.id).with_for_update()
+    )
+    if session is None:
+        raise SessionNotFound
     messages = await history(db, session.id, 20)
     language = detect_language(text)
-    state = f"stage={session.stage}; language={language}; branch_id={session.branch_id}; order_type={session.order_type}; party_size={session.party_size}. Checkout is not yet available."
+    settings = get_settings()
+    current_cart = await view_cart(db, session, settings)
+    state = f"stage={session.stage}; language={language}; branch_id={session.branch_id}; order_type={session.order_type}; party_size={session.party_size}; suggestions_offered={session.suggestions_offered}; cart={json.dumps(current_cart, default=str)}. Checkout is not yet available."
     result = await run_agent(
         db,
         text,
         [{"role": item.role, "content": item.content} for item in messages],
         state_block=state,
+        tool_context=ToolContext(session, db, settings),
     )
     db.add(ChatMessage(session_id=session.id, role="user", content=text))
     for call in result.tools_used:
@@ -101,7 +112,8 @@ async def send_message(db: AsyncSession, session: ChatSession, text: str):
         )
     db.add(ChatMessage(session_id=session.id, role="assistant", content=result.reply))
     session.language = language
-    session.stage = "browsing"
+    final_cart = await view_cart(db, session, settings)
+    session.stage = "cart" if final_cart["lines"] else "browsing"
     session.last_activity_at = datetime.now(UTC)
     await db.commit()
-    return result
+    return result, final_cart

@@ -89,6 +89,20 @@ async def test_agent_calls_tool_then_answers(
     assert second_request[-1]["tool_call_id"] == "call_1"
 
 
+async def test_session_agent_uses_session_tool_dispatcher(
+    fake_cohere: list[dict], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dispatcher = AsyncMock(return_value='[{"name": "Chicken Biryani", "price_pkr": 420}]')
+    monkeypatch.setattr(agent, "run_session_tool", dispatcher)
+    context = object()
+    result = await agent.run_agent(
+        AsyncMock(), "How much is biryani?", state_block="stage=browsing", tool_context=context
+    )
+    assert result.reply == "Chicken Biryani is PKR 420."
+    assert dispatcher.await_args.args[0] is context
+    assert "stage=browsing" in fake_cohere[1]["messages"][0]["content"]
+
+
 async def test_chat_endpoint_returns_reply(monkeypatch: pytest.MonkeyPatch) -> None:
     async def fake_session():
         yield AsyncMock()

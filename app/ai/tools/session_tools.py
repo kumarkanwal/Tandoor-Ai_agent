@@ -1,0 +1,237 @@
+"""Tools scoped to a server-owned chat session."""
+
+from dataclasses import dataclass
+from datetime import datetime
+from math import ceil
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.ai.retriever import search_documents
+from app.core.config import Settings
+from app.models import (
+    Branch,
+    ChatSession,
+    Ingredient,
+    MenuAvailability,
+    MenuItem,
+    MenuPairing,
+    RecipeItem,
+)
+from app.services import cart
+
+
+@dataclass
+class ToolContext:
+    session: ChatSession
+    db: AsyncSession
+    settings: Settings
+
+
+def available(query, branch_id):
+    if branch_id is not None:
+        query = query.join(
+            MenuAvailability, MenuAvailability.menu_item_id == MenuItem.id
+        ).where(
+            MenuAvailability.branch_id == branch_id,
+            MenuAvailability.is_available.is_(True),
+        )
+    return query.where(MenuItem.is_active.is_(True))
+
+
+def describe(item: MenuItem) -> dict:
+    return {
+        "name": item.name,
+        "code": item.menu_code,
+        "price_pkr": item.price_pkr,
+        "serves_persons": item.serves_persons,
+        "prep_time_minutes": item.prep_time_minutes,
+        "course": item.course,
+        "spice_level": item.spice_level,
+        "vegetarian": item.is_vegetarian,
+    }
+
+
+async def search_menu(
+    ctx: ToolContext,
+    query: str,
+    max_price_pkr: float | None = None,
+    min_spice: int | None = None,
+    vegetarian: bool | None = None,
+    course: str | None = None,
+):
+    documents = await search_documents(
+        ctx.db, query, limit=25, document_type="menu_item"
+    )
+    titles = [doc["title"] for doc in documents]
+    stmt = available(
+        select(MenuItem).where(MenuItem.name.in_(titles)), ctx.session.branch_id
+    )
+    if max_price_pkr is not None:
+        stmt = stmt.where(MenuItem.price_pkr <= max_price_pkr)
+    if min_spice is not None:
+        stmt = stmt.where(MenuItem.spice_level >= min_spice)
+    if vegetarian is not None:
+        stmt = stmt.where(MenuItem.is_vegetarian == vegetarian)
+    if course:
+        stmt = stmt.where(MenuItem.course == course)
+    items = list((await ctx.db.scalars(stmt)).all())
+    items.sort(key=lambda item: titles.index(item.name))
+    return [describe(item) for item in items]
+
+
+async def get_featured_items(ctx: ToolContext, course: str | None = None):
+    stmt = available(
+        select(MenuItem).where(MenuItem.is_featured.is_(True)), ctx.session.branch_id
+    )
+    if course:
+        stmt = stmt.where(MenuItem.course == course)
+    return [describe(item) for item in (await ctx.db.scalars(stmt.limit(25))).all()]
+
+
+async def get_menu_item(ctx: ToolContext, name: str):
+    item = await cart.resolve_item(ctx.db, name, ctx.session.branch_id)
+    names = (
+        await ctx.db.scalars(
+            select(Ingredient.name)
+            .join(RecipeItem, RecipeItem.ingredient_id == Ingredient.id)
+            .where(RecipeItem.menu_item_id == item.id)
+        )
+    ).all()
+    return {
+        **describe(item),
+        "ingredients": list(names),
+        "allergy_note": "Please confirm ingredients with staff.",
+    }
+
+
+async def get_pairings(ctx: ToolContext, item: str):
+    selected = await cart.resolve_item(ctx.db, item, ctx.session.branch_id)
+    stmt = (
+        select(MenuItem)
+        .join(MenuPairing, MenuPairing.paired_item_id == MenuItem.id)
+        .where(MenuPairing.menu_item_id == selected.id)
+        .order_by(MenuPairing.priority)
+    )
+    return [
+        describe(row)
+        for row in (await ctx.db.scalars(available(stmt, ctx.session.branch_id))).all()
+    ]
+
+
+async def check_serving(
+    ctx: ToolContext, item: str, quantity: int, party_size: int | None = None
+):
+    selected = await cart.resolve_item(ctx.db, item, ctx.session.branch_id)
+    people = party_size or ctx.session.party_size
+    if not people or people < 1 or quantity < 1:
+        raise cart.CartError("Please provide the party size and a positive quantity.")
+    return {
+        "serves": selected.serves_persons * quantity,
+        "party_size": people,
+        "enough": selected.serves_persons * quantity >= people,
+        "suggested_quantity": ceil(people / selected.serves_persons),
+    }
+
+
+async def set_order_details(
+    ctx: ToolContext,
+    order_type: str | None = None,
+    branch: str | None = None,
+    party_size: int | None = None,
+    scheduled_for: str | None = None,
+):
+    if order_type is not None and order_type not in {"dine_in", "takeaway", "delivery"}:
+        raise cart.CartError("Choose dine_in, takeaway, or delivery.")
+    if party_size is not None and not 1 <= party_size <= 100:
+        raise cart.CartError("Please provide a party size from 1 to 100.")
+    parsed_time = None
+    if scheduled_for:
+        try:
+            parsed_time = datetime.fromisoformat(scheduled_for)
+            if parsed_time.tzinfo is None:
+                raise ValueError
+        except ValueError as exc:
+            raise cart.CartError(
+                "Please provide a scheduled time with a timezone."
+            ) from exc
+    branch_record = None
+    if branch:
+        rows = list(
+            (
+                await ctx.db.scalars(
+                    select(Branch).where(
+                        Branch.is_active.is_(True),
+                        (
+                            Branch.name.ilike(f"%{branch}%")
+                            | Branch.branch_code.ilike(f"%{branch}%")
+                        ),
+                    )
+                )
+            ).all()
+        )
+        if len(rows) != 1:
+            raise cart.CartError("Please choose one of the listed branches.")
+        branch_record = rows[0]
+    changed = False
+    for key, value in (
+        ("order_type", order_type),
+        ("party_size", party_size),
+        ("scheduled_for", parsed_time),
+        ("branch_id", branch_record.id if branch_record else None),
+    ):
+        if value is not None and getattr(ctx.session, key) != value:
+            setattr(ctx.session, key, value)
+            changed = True
+    if changed:
+        ctx.session.cart_version += 1
+    await ctx.db.flush()
+    return {
+        "order_type": ctx.session.order_type,
+        "branch_id": ctx.session.branch_id,
+        "party_size": ctx.session.party_size,
+        "scheduled_for": ctx.session.scheduled_for,
+    }
+
+
+async def add_to_cart(
+    ctx: ToolContext, item: str, quantity: int, note: str | None = None
+):
+    return await cart.change_cart(ctx.db, ctx.session, item, quantity, note, "add")
+
+
+async def update_cart_item(
+    ctx: ToolContext, item: str, quantity: int | None = None, note: str | None = None
+):
+    if quantity is None:
+        from app.models import CartItem
+
+        selected = await cart.resolve_item(ctx.db, item)
+        current = await ctx.db.scalar(
+            select(CartItem).where(
+                CartItem.session_id == ctx.session.id,
+                CartItem.menu_item_id == selected.id,
+            )
+        )
+        if current is None or note is None:
+            raise cart.CartError("Choose an item in the cart and provide a quantity or note.")
+        quantity = current.quantity
+    return await cart.change_cart(ctx.db, ctx.session, item, quantity, note, "update")
+
+
+async def remove_from_cart(ctx: ToolContext, item: str):
+    return await cart.change_cart(ctx.db, ctx.session, item, 0, None, "update")
+
+
+async def view_cart(ctx: ToolContext):
+    return await cart.view_cart(ctx.db, ctx.session, ctx.settings)
+
+
+async def record_suggestion(ctx: ToolContext, kind: str, accepted: bool):
+    if kind not in {"pairing", "starter", "drink"}:
+        raise cart.CartError("Unknown suggestion type.")
+    offered = dict(ctx.session.suggestions_offered or {})
+    offered[kind] = accepted
+    ctx.session.suggestions_offered = offered
+    await ctx.db.flush()
+    return {"recorded": kind, "accepted": accepted}

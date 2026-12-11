@@ -1,3 +1,4 @@
+from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 
@@ -26,6 +27,10 @@ class Settings(BaseSettings):
     embedding_model: str = "embed-v4.0"
     embedding_dimensions: int = 1024
     llm_model: str = "command-a-03-2025"
+    gst_rate: Decimal
+    delivery_min_order_pkr: Decimal = Decimal(500)
+    delivery_fee_pkr: Decimal = Decimal(100)
+    free_delivery_threshold_pkr: Decimal = Decimal(1000)
 
 
 @lru_cache(maxsize=1)

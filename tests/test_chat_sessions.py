@@ -30,6 +30,7 @@ async def test_message_loads_history_and_persists_turn(monkeypatch) -> None:
     session = ChatSession()
     db = Mock()
     db.commit = AsyncMock()
+    db.scalar = AsyncMock(return_value=session)
     monkeypatch.setattr(
         chat_sessions,
         "history",
@@ -37,12 +38,18 @@ async def test_message_loads_history_and_persists_turn(monkeypatch) -> None:
     )
     agent = AsyncMock(return_value=SimpleNamespace(reply="Ji", tools_used=[]))
     monkeypatch.setattr(chat_sessions, "run_agent", agent)
+    monkeypatch.setattr(
+        chat_sessions, "view_cart", AsyncMock(return_value={"lines": [], "bill": {}})
+    )
 
     await chat_sessions.send_message(db, session, "Mujhe rice chahiye")
 
     assert agent.await_args.kwargs["state_block"].find("language=roman_ur") >= 0
     assert agent.await_args.args[2] == [{"role": "assistant", "content": "Hello"}]
-    assert [call.args[0].role for call in db.add.call_args_list] == ["user", "assistant"]
+    assert [call.args[0].role for call in db.add.call_args_list] == [
+        "user",
+        "assistant",
+    ]
     db.commit.assert_awaited_once()
 
 
