@@ -76,6 +76,6 @@ async def message(session_id: UUID, request: MessageIn, db: Database):
         "quick_replies": [],
         "stage": session.stage,
         "cart": cart,
-        "order": None,
-        "tools_used": result.tools_used,
+        "order": result.order,
+        "tools_used": [{"tool": call["tool"]} for call in result.tools_used],
     }

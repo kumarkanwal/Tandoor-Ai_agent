@@ -158,6 +158,11 @@ SESSION_FUNCTIONS = {
         "remove_from_cart",
         "view_cart",
         "record_suggestion",
+        "set_customer_details",
+        "review_order",
+        "place_order",
+        "get_order_status",
+        "cancel_order",
     )
 }
 _STRING = {"type": "string"}
@@ -219,6 +224,42 @@ SESSION_SCHEMAS = [
         "Record whether a suggestion was accepted.",
         {"kind": _STRING, "accepted": {"type": "boolean"}},
         ["kind", "accepted"],
+    ),
+    _schema(
+        "set_customer_details",
+        "Set customer contact and delivery details.",
+        {
+            "name": _STRING,
+            "phone": _STRING,
+            "delivery_address": _STRING,
+            "landmark": _STRING,
+            "special_instructions": _STRING,
+        },
+        [],
+    ),
+    _schema(
+        "review_order",
+        "Validate the order and return its final bill for explicit confirmation.",
+        {},
+        [],
+    ),
+    _schema(
+        "place_order",
+        "Place only after the guest explicitly confirms the latest review.",
+        {"confirmation_token": _STRING},
+        ["confirmation_token"],
+    ),
+    _schema(
+        "get_order_status",
+        "Check order status using both order number and phone.",
+        {"order_number": _STRING, "phone": _STRING},
+        ["order_number", "phone"],
+    ),
+    _schema(
+        "cancel_order",
+        "Cancel a placed order or request staff help for a later order.",
+        {"order_number": _STRING, "phone": _STRING, "reason": _STRING},
+        ["order_number", "phone", "reason"],
     ),
     *[
         schema

@@ -26,6 +26,9 @@ class ToolContext:
     session: ChatSession
     db: AsyncSession
     settings: Settings
+    explicit_confirmation: bool = False
+    confirmed_version: int | None = None
+    confirmed_fingerprint: str | None = None
 
 
 def available(query, branch_id):
@@ -214,7 +217,9 @@ async def update_cart_item(
             )
         )
         if current is None or note is None:
-            raise cart.CartError("Choose an item in the cart and provide a quantity or note.")
+            raise cart.CartError(
+                "Choose an item in the cart and provide a quantity or note."
+            )
         quantity = current.quantity
     return await cart.change_cart(ctx.db, ctx.session, item, quantity, note, "update")
 
@@ -235,3 +240,70 @@ async def record_suggestion(ctx: ToolContext, kind: str, accepted: bool):
     ctx.session.suggestions_offered = offered
     await ctx.db.flush()
     return {"recorded": kind, "accepted": accepted}
+
+
+async def set_customer_details(
+    ctx: ToolContext,
+    name: str | None = None,
+    phone: str | None = None,
+    delivery_address: str | None = None,
+    landmark: str | None = None,
+    special_instructions: str | None = None,
+):
+    from app.services import orders
+
+    return await orders.set_customer_details(
+        ctx.db,
+        ctx.session,
+        name,
+        phone,
+        delivery_address,
+        landmark,
+        special_instructions,
+    )
+
+
+async def review_order(ctx: ToolContext):
+    from app.services import orders
+
+    return await orders.review_order(ctx.db, ctx.session, ctx.settings)
+
+
+async def place_order(ctx: ToolContext, confirmation_token: str):
+    from app.services import orders
+
+    if (
+        ctx.session.review_version != ctx.confirmed_version
+        or ctx.session.review_fingerprint != ctx.confirmed_fingerprint
+    ):
+        raise cart.CartError("The review changed; please confirm the latest bill.")
+    return await orders.place_order(
+        ctx.db, ctx.session, ctx.settings, confirmation_token, ctx.explicit_confirmation
+    )
+
+
+async def get_order_status(ctx: ToolContext, order_number: str, phone: str):
+    from app.models import CustomerOrder
+    from app.services.orders import mask_phone, normalize_phone
+
+    phone = normalize_phone(phone)
+    order = await ctx.db.scalar(
+        select(CustomerOrder).where(
+            CustomerOrder.order_number == order_number.strip().upper(),
+            CustomerOrder.phone == phone,
+        )
+    )
+    if not order:
+        raise cart.CartError("Order not found with those details.")
+    return {
+        "order_number": order.order_number,
+        "status": order.status,
+        "phone": mask_phone(order.phone),
+        "total": order.total_pkr,
+    }
+
+
+async def cancel_order(ctx: ToolContext, order_number: str, phone: str, reason: str):
+    from app.services.orders import cancel_order as cancel
+
+    return await cancel(ctx.db, ctx.session, order_number, phone, reason)

@@ -59,7 +59,7 @@ def test_alembic_configuration_uses_project_migration_directory() -> None:
 
 
 def test_all_model_tables_are_available_to_alembic() -> None:
-    all_tables = EXPECTED_TABLES | {"customer_order", "customer_order_item", "complaint", "menu_pairing", "chat_session", "chat_message", "cart_item"}
+    all_tables = EXPECTED_TABLES | {"customer_order", "customer_order_item", "complaint", "menu_pairing", "chat_session", "chat_message", "cart_item", "customer", "order_item", "order_status_history", "branch_order_counter", "support_ticket"}
     assert len(models.__all__) == len(all_tables)
     assert set(SQLModel.metadata.tables) == all_tables
 

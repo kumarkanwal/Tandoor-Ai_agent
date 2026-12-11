@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     embedding_dimensions: int = 1024
     llm_model: str = "command-a-03-2025"
     gst_rate: Decimal
+    order_token_secret: SecretStr | None = None
     delivery_min_order_pkr: Decimal = Decimal(500)
     delivery_fee_pkr: Decimal = Decimal(100)
     free_delivery_threshold_pkr: Decimal = Decimal(1000)

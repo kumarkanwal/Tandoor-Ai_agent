@@ -13,6 +13,7 @@ from app.ai.tools.session_tools import ToolContext
 from app.core.config import get_settings
 from app.models import ChatMessage, ChatSession
 from app.services.cart import view_cart
+from app.services.orders import confirmation_token
 
 GREETING = "Assalam-o-Alaikum! Welcome to Urban Tandoor & Grill 🔥 Aaj kya khana pasand karenge? Something spicy, rice, ya hamari famous dishes?"
 QUICK_REPLIES = ["🌶️ Something spicy", "🍚 Rice", "⭐ Famous dishes", "📋 Full menu"]
@@ -87,14 +88,46 @@ async def send_message(db: AsyncSession, session: ChatSession, text: str):
     language = detect_language(text)
     settings = get_settings()
     current_cart = await view_cart(db, session, settings)
-    state = f"stage={session.stage}; language={language}; branch_id={session.branch_id}; order_type={session.order_type}; party_size={session.party_size}; suggestions_offered={session.suggestions_offered}; cart={json.dumps(current_cart, default=str)}. Checkout is not yet available."
+    token = None
+    if (
+        session.stage in {"review", "ordered"}
+        and session.review_version == session.cart_version
+    ):
+        token = confirmation_token(session, settings)
+    state = f"stage={session.stage}; language={language}; branch_id={session.branch_id}; order_type={session.order_type}; party_size={session.party_size}; name_known={bool(session.draft_name)}; phone_known={bool(session.draft_phone)}; suggestions_offered={session.suggestions_offered}; cart={json.dumps(current_cart, default=str)}; confirmation_token={token}. Never reveal the token."
+    explicit_confirmation = session.stage in {"review", "ordered"} and bool(
+        re.fullmatch(
+            r"\s*(yes|yes please|confirm|confirm order|haan|han|ji haan|ji han|jee haan|jee han|theek hai|ok|okay)[.!\s]*",
+            text,
+            re.IGNORECASE,
+        )
+    )
     result = await run_agent(
         db,
         text,
         [{"role": item.role, "content": item.content} for item in messages],
         state_block=state,
-        tool_context=ToolContext(session, db, settings),
+        tool_context=ToolContext(
+            session,
+            db,
+            settings,
+            explicit_confirmation,
+            session.review_version,
+            session.review_fingerprint,
+        ),
     )
+    if result.review and "confirmation_token" in result.review:
+        review_cart = result.review["cart"]
+        bill = review_cart["bill"]
+        line_text = ", ".join(
+            f"{line['quantity']} x {line['name']} = PKR {line['line_total']}"
+            for line in review_cart["lines"]
+        )
+        result.reply = f"Order review: {line_text}. Subtotal: PKR {bill['subtotal']}; GST: PKR {bill['gst_amount']}; delivery: PKR {bill['delivery_fee']}; total: PKR {bill['total']}. Please confirm: yes or no?"
+    elif result.order:
+        result.reply = f"Your order {result.order['order_number']} is placed. Total: PKR {result.order['total']}. Payment is due at the counter or on delivery as applicable."
+    if token:
+        result.reply = result.reply.replace(token, "[hidden]")
     db.add(ChatMessage(session_id=session.id, role="user", content=text))
     for call in result.tools_used:
         try:
@@ -113,7 +146,10 @@ async def send_message(db: AsyncSession, session: ChatSession, text: str):
     db.add(ChatMessage(session_id=session.id, role="assistant", content=result.reply))
     session.language = language
     final_cart = await view_cart(db, session, settings)
-    session.stage = "cart" if final_cart["lines"] else "browsing"
+    if session.stage not in {"review", "ordered"} or (
+        session.stage == "review" and session.review_version != session.cart_version
+    ):
+        session.stage = "cart" if final_cart["lines"] else "browsing"
     session.last_activity_at = datetime.now(UTC)
     await db.commit()
     return result, final_cart

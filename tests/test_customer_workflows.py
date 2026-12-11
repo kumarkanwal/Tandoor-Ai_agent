@@ -41,7 +41,7 @@ async def test_order_requires_explicit_confirmation(monkeypatch):
     place = AsyncMock(
         return_value={"reference": "ORD-123", "status": "received", "total_pkr": "100"}
     )
-    monkeypatch.setattr("app.api.v1.routes.chat.place_order", place)
+    monkeypatch.setattr("app.ai.tools.workflows.place_order", place)
     set_pending_order("test-confirmation", {"items": []})
     try:
         async with httpx.AsyncClient(
@@ -61,9 +61,9 @@ async def test_order_requires_explicit_confirmation(monkeypatch):
                     "conversation_id": "test-confirmation",
                 },
             )
-        assert "ORD-123" in response.json()["reply"]
-        assert "no order" in duplicate.json()["reply"]
-        place.assert_awaited_once()
+        assert "start a chat session" in response.json()["reply"]
+        assert "start a chat session" in duplicate.json()["reply"]
+        place.assert_not_awaited()
     finally:
         clear_history("test-confirmation")
         app.dependency_overrides.clear()

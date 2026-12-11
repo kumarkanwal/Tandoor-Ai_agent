@@ -8,18 +8,27 @@ from app.models.ingredient import Ingredient
 from app.models.menu_availability import MenuAvailability
 from app.models.menu_item import MenuItem
 from app.models.menu_pairing import MenuPairing
+from app.models.ordering import (
+    BranchOrderCounter,
+    Customer,
+    OrderItem,
+    OrderStatusHistory,
+)
 from app.models.recipe_item import RecipeItem
 from app.models.restaurant_document import RestaurantDocument
 from app.models.stock_movement import StockMovement
 from app.models.supplier import Supplier
+from app.models.support_ticket import SupportTicket
 
 __all__ = [
     "Branch",
+    "BranchOrderCounter",
     "BranchStock",
     "CartItem",
     "ChatMessage",
     "ChatSession",
     "Complaint",
+    "Customer",
     "CustomerOrder",
     "CustomerOrderItem",
     "ImportBatch",
@@ -27,8 +36,11 @@ __all__ = [
     "MenuAvailability",
     "MenuItem",
     "MenuPairing",
+    "OrderItem",
+    "OrderStatusHistory",
     "RecipeItem",
     "RestaurantDocument",
     "StockMovement",
     "Supplier",
+    "SupportTicket",
 ]

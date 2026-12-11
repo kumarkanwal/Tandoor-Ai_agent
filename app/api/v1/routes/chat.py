@@ -12,10 +12,9 @@ from app.ai.memory import (
     clear_history,
     clear_pending_order,
     get_history,
-    get_pending_order,
     set_pending_order,
 )
-from app.ai.tools.workflows import place_order, recommend_items
+from app.ai.tools.workflows import recommend_items
 from app.dependencies.database import get_session
 from app.schemas.chat import ChatRequest, ChatResponse, ToolUse
 
@@ -30,21 +29,8 @@ async def chat(request: ChatRequest, session: SessionDependency) -> ChatResponse
     history = get_history(conversation_id)
 
     if request.message.strip().upper() == "CONFIRM ORDER":
-        draft = get_pending_order(conversation_id)
-        if not draft:
-            return ChatResponse(
-                conversation_id=conversation_id,
-                reply="There is no order awaiting confirmation. Please prepare your order first.",
-                tools_used=[],
-            )
-        # Remove the draft before placing to prevent repeated confirmations in this process.
         clear_pending_order(conversation_id)
-        try:
-            placed = await place_order(session, draft)
-            reply = f"Order {placed['reference']} recorded. Status: {placed['status']}. Total: PKR {placed['total_pkr']}."
-        except ValueError as exc:
-            await session.rollback()
-            reply = str(exc)
+        reply = "Please start a chat session to review and confirm your order securely."
         add_turn(conversation_id, request.message, reply)
         return ChatResponse(conversation_id=conversation_id, reply=reply, tools_used=[])
 
@@ -52,7 +38,7 @@ async def chat(request: ChatRequest, session: SessionDependency) -> ChatResponse
     clear_pending_order(conversation_id)
 
     try:
-        result = await run_agent(session, request.message, history)
+        result = await run_agent(session, request.message, history, legacy_safe=True)
     except AIConfigurationError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
