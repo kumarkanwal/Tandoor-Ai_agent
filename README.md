@@ -2,6 +2,64 @@
 
 An AI restaurant assistant for **Urban Tandoor & Grill**, a fictional multi-cuisine restaurant in Karachi, Pakistan. It is a FastAPI backend on Neon PostgreSQL with an LLM chat agent that answers guest questions using **tool calling** and **pgvector semantic search**.
 
+## Ordering assistant setup
+
+Configure `.env` using `.env.example`. `GST_RATE` is required; `0.15` is an example,
+not a tax determination. Set independent, long random values for `ADMIN_API_KEY`
+and `ORDER_TOKEN_SECRET`. `DELIVERY_MIN_ORDER_PKR`, `DELIVERY_FEE_PKR` and
+`FREE_DELIVERY_THRESHOLD_PKR` default to 500, 100 and 1000. `ALLOWED_ORIGINS` is
+a comma-separated origin list; an empty value permits no cross-origin browser
+requests. `MESSAGE_RATE_LIMIT` defaults to 20 per minute per session and IP;
+the limiter is process-local. `SESSION_IDLE_HOURS` defaults to 24.
+
+From a new database with pgvector available:
+
+```powershell
+uv sync
+uv run alembic upgrade head
+uv run python -m scripts.import_data
+uv run python -m scripts.sync_menu_catalog
+uv run python -m scripts.seed_menu_attributes
+uv run python -m scripts.index_documents
+uv run uvicorn app.main:app --reload
+```
+
+Import and catalog sync are only needed when loading the supplied workbooks.
+The seed uses name/category heuristics for serving sizes, preparation times,
+spice and vegetarian classification. Review these with staff before use; running
+the seed again reapplies the defaults. Indexing sends changed menu, branch and
+restaurant-profile text to Cohere and stores vectors in PostgreSQL.
+
+The inventory workbook does not provide reliable branch-level availability.
+Imported availability is therefore unknown, not available. In `/docs`, use
+`GET /api/v1/menu-availability` to find a record, then set `is_available` with
+`PATCH /api/v1/menu-availability/{id}` and the `X-Admin-Key` header before trying
+an order. Do this only when the branch has confirmed availability.
+
+### Trying a dine-in order in `/docs`
+
+1. Call `POST /api/v1/chat/sessions` and copy `session_id`.
+2. Send a message to `POST /api/v1/chat/sessions/{session_id}/messages`, for
+   example: “I want one available chicken dish, dine-in at PECHS, for two.”
+   Answer any follow-up questions, including name, phone and special requests.
+3. Ask to review. The reply presents the cart, GST, delivery fee and total. Send
+   a separate `yes` message only after checking the bill. The reply returns the
+   order number; no payment is collected.
+4. Call `GET /api/v1/admin/orders` with `X-Admin-Key`, find its numeric ID, and
+   call `PATCH /api/v1/admin/orders/{id}/status` with `{"status":"accepted"}`.
+   Status changes follow the server's transition rules and are recorded in history.
+5. For delivery, create another session and choose a food subtotal below PKR 500;
+   the review reports the shortfall and does not place an order.
+
+`GET /api/v1/orders/track` needs both the order number and phone. Session message
+history and cart are restored with the session GET endpoints. Idle sessions are
+expired and carts cleared on access and by an hourly process; run
+`uv run python -m scripts.expire_sessions` for a one-off cleanup. The old
+`POST /api/v1/chat` is deprecated and cannot confirm orders. Public menu and
+branch reads remain available; supplier, ingredient and recipe reads require the
+admin key because they contain internal information. All existing CRUD writes
+require the admin key.
+
 ---
 
 ## Features
@@ -91,10 +149,11 @@ STAFF_API_KEY=choose-a-long-random-secret
 
 > ⚠️ Never commit `.env` or share its contents.
 
-When `GROQ_API_KEY` is set, chat and intent classification use the selected Groq
+For the deprecated chat endpoint, when `GROQ_API_KEY` is set, chat and intent classification use the selected Groq
 model. Otherwise, if `OPENROUTER_API_KEY` is set, they use OpenRouter; if neither
 key is set, chat falls back to Cohere. Embeddings and semantic
-search still use the Cohere key and embedding model. Restart the server after
+search still use the Cohere key and embedding model. Session chat uses Cohere.
+Restart the server after
 changing `.env`. Free-model availability and rate limits are set by OpenRouter.
 
 ---
@@ -128,72 +187,17 @@ uv run uvicorn app.main:app --reload
 
 ## AI Chat Assistant
 
-**Endpoint:** `POST /api/v1/chat`
+**Session endpoint:** `POST /api/v1/chat/sessions`
 
 ### How it works
 
-1. The guest sends a message.
-2. Input validation rejects blank, oversized, and invalid control-character messages.
-3. The LLM classifies one or more intents (order taking, complaint, order status,
-   restaurant information). The classification is a hint, and can be uncertain.
-4. The assistant uses its instructions and tools to answer or prepare an order.
-5. A reviewed order is saved only after the customer replies `CONFIRM ORDER` in
-   the same conversation. Prices and availability are checked again before saving.
-
-Order drafts and conversation history are held in process memory and reset on
-restart; use a single server process. Orders and complaints are stored in the
-database. The staff endpoints under `/api/v1/staff` require the `X-Staff-Key`
-header matching `STAFF_API_KEY`. Staff can view orders with their items, update
-order statuses, and view complaints. Complaints are not automatically notified
-to staff; staff must check the queue. No payment, delivery dispatch, stock
-reservation, or external POS integration is provided. Use HTTPS and protect the
-staff key when deploying.
-
-Recommendations use available items at the chosen branch. Rice dishes match
-other rice dishes by name; other alternatives share the source item's category.
-Pairing candidates come from side/drink categories or side dish names.
-Categories may be broad or missing, so the assistant should check customer
-preferences and should not promise dietary or allergen suitability. Semantic
-search depends on indexed documents, which can be stale until re-indexed.
-Prompt instructions and input validation are limited guardrails, not a dedicated
-moderation service or a guarantee against prompt injection.
-
-### Tools
-
-| Tool | Purpose |
-|---|---|
-| `search_restaurant_info` | Semantic search over menu + restaurant profile |
-| `find_menu_items` | Menu lookup by name, category or max price |
-| `check_availability` | Dish availability per branch |
-| `get_recipe` | Ingredients and quantity per portion |
-| `list_branches` | Branch address, hours and seating |
-| `prepare_order` | Validate an order and prepare it for customer confirmation |
-| `get_order_status` | Retrieve the current stored status by order reference |
-| `record_complaint` | Record a complaint in the staff queue |
-| `recommend_items` | Find available alternative or side/drink candidates |
-
-### Example
-
-**Request**
-
-```json
-{
-  "message": "Biryani kitne ki hai aur PECHS mein available hai?",
-  "history": []
-}
-```
-
-**Response**
-
-```json
-{
-  "reply": "Chicken Biryani PKR 420 aur Beef Biryani PKR 520 ki hai. Dono PECHS mein available hain.",
-  "tools_used": [
-    {"tool": "find_menu_items", "arguments": "{\"name\":\"Biryani\"}"},
-    {"tool": "check_availability", "arguments": "{\"item_name\":\"Biryani\",\"branch\":\"PECHS\"}"}
-  ]
-}
-```
+The server stores session state, messages and carts in PostgreSQL. Each message
+loads recent history, and server-side services compute the bill. A fresh review
+and a separate explicit confirmation are required before an order is saved.
+Availability and prices are checked again during placement. Support tickets are
+recorded for staff review; they do not notify staff automatically. No payment,
+delivery dispatch, stock reservation or external POS integration is provided.
+Semantic search depends on indexed documents, so re-index after menu changes.
 
 ---
 

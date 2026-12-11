@@ -15,12 +15,13 @@ class CartError(ValueError):
 
 
 async def resolve_item(
-    db: AsyncSession, name: str, branch_id: int | None = None
+    db: AsyncSession, name: str, branch_id: int | None = None, active_only: bool = True
 ) -> MenuItem:
     query = select(MenuItem).where(
-        MenuItem.is_active.is_(True),
         (MenuItem.name.ilike(f"%{name}%") | MenuItem.menu_code.ilike(f"%{name}%")),
     )
+    if active_only:
+        query = query.where(MenuItem.is_active.is_(True))
     if branch_id is not None:
         query = query.join(
             MenuAvailability, MenuAvailability.menu_item_id == MenuItem.id
@@ -37,6 +38,46 @@ async def resolve_item(
     ]
     if len(exact) == 1:
         return exact[0]
+    if not items and branch_id is not None and active_only:
+        original = await db.scalar(
+            select(MenuItem)
+            .where(
+                MenuItem.is_active.is_(True),
+                (
+                    MenuItem.name.ilike(f"%{name}%")
+                    | MenuItem.menu_code.ilike(f"%{name}%")
+                ),
+            )
+            .limit(1)
+        )
+        if original is not None and original.course:
+            alternatives = list(
+                (
+                    await db.scalars(
+                        select(MenuItem)
+                        .join(
+                            MenuAvailability,
+                            MenuAvailability.menu_item_id == MenuItem.id,
+                        )
+                        .where(
+                            MenuItem.is_active.is_(True),
+                            MenuItem.course == original.course,
+                            MenuItem.id != original.id,
+                            MenuAvailability.branch_id == branch_id,
+                            MenuAvailability.is_available.is_(True),
+                        )
+                        .order_by(MenuItem.name)
+                        .limit(3)
+                    )
+                ).all()
+            )
+            if alternatives:
+                choices = ", ".join(
+                    f"{item.name} (PKR {item.price_pkr})" for item in alternatives
+                )
+                raise CartError(
+                    f"That item is unavailable at this branch. Available alternatives: {choices}."
+                )
     if len(items) != 1:
         choices = ", ".join(f"{i.name} (PKR {i.price_pkr})" for i in items)
         raise CartError(
@@ -92,11 +133,23 @@ async def change_cart(
 ) -> dict:
     if not session.branch_id:
         raise CartError("Please choose a branch first.")
-    if quantity < 0 or quantity > 20 or (mode == "add" and quantity == 0):
+    if mode == "add" and not session.order_type:
+        raise CartError("Please choose an order type first.")
+    if (
+        type(quantity) is not int
+        or quantity < 0
+        or quantity > 20
+        or (mode == "add" and quantity == 0)
+    ):
         raise CartError(
             "Please choose a quantity from 1 to 20 per item; for larger orders ask staff."
         )
-    item = await resolve_item(db, name, session.branch_id if mode == "add" else None)
+    item = await resolve_item(
+        db,
+        name,
+        session.branch_id if mode == "add" else None,
+        active_only=mode == "add",
+    )
     if item.price_pkr is None:
         raise CartError("This item's price is unavailable.")
     row = await db.scalar(
@@ -104,6 +157,8 @@ async def change_cart(
             CartItem.session_id == session.id, CartItem.menu_item_id == item.id
         )
     )
+    if mode != "add" and row is None:
+        raise CartError("That item is not in the cart.")
     new_quantity = quantity + (row.quantity if row and mode == "add" else 0)
     if new_quantity > 20:
         raise CartError("The maximum is 20 per item; for larger orders ask staff.")

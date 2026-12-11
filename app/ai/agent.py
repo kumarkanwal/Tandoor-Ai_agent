@@ -6,7 +6,9 @@
 """
 
 import json
+import re
 from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -73,6 +75,37 @@ def _text(message: Any) -> str:
     ).strip()
 
 
+def verified_numbers(reply: str, evidence: list[str]) -> bool:
+    def numbers(text: str) -> set[Decimal]:
+        values = set()
+        for match in re.findall(r"(?<!\w)\d[\d,]*(?:\.\d+)?", text):
+            try:
+                values.add(Decimal(match.replace(",", "")))
+            except InvalidOperation:
+                continue
+        return values
+
+    allowed = set().union(*(numbers(text) for text in evidence)) if evidence else set()
+    return numbers(reply) <= allowed
+
+
+def reveals_internals(reply: str) -> bool:
+    if re.search(
+        r"\b[a-f0-9]{64}\b|\b(?:system prompt|tool calls?|function calls?)\b",
+        reply,
+        re.IGNORECASE,
+    ):
+        return True
+    if any(schema["function"]["name"] in reply for schema in SESSION_SCHEMAS):
+        return True
+    words = re.findall(r"[a-z0-9]+", reply.casefold())
+    prompt = " ".join(re.findall(r"[a-z0-9]+", SESSION_SYSTEM_PROMPT.casefold()))
+    return any(
+        " ".join(words[index : index + 12]) in prompt
+        for index in range(max(0, len(words) - 11))
+    )
+
+
 async def run_agent(
     session: AsyncSession,
     user_message: str,
@@ -129,6 +162,10 @@ async def run_agent(
     pending_order = None
     placed_order = None
     review = None
+    evidence = [
+        state_block or "",
+        *(item["content"] for item in history or [] if item.get("role") == "assistant"),
+    ]
     tool_schemas = SESSION_SCHEMAS if tool_context is not None else TOOL_SCHEMAS
     if legacy_safe:
         tool_schemas = [
@@ -149,8 +186,25 @@ async def run_agent(
         message = response.message
 
         if not message.tool_calls:
+            reply = _text(message) or FALLBACK_REPLY
+            if tool_context is not None and not verified_numbers(reply, evidence):
+                reply = (
+                    "Please let me check the menu and bill before I give you a number."
+                )
+            if tool_context is not None and reveals_internals(reply):
+                reply = "How can I help you with the menu or your order?"
+            if (
+                tool_context is not None
+                and placed_order is None
+                and re.search(
+                    r"\border\s+(?:(?:has\s+been|is|was)\s+)?(?:successfully\s+)?(?:placed|confirmed)\b",
+                    reply,
+                    re.IGNORECASE,
+                )
+            ):
+                reply = "Please review and explicitly confirm the bill before I place your order."
             return AgentResult(
-                reply=_text(message) or FALLBACK_REPLY,
+                reply=reply,
                 tools_used=tools_used,
                 pending_order=pending_order,
                 order=placed_order,
@@ -171,6 +225,7 @@ async def run_agent(
                 result = await run_session_tool(
                     tool_context, call.function.name, call.function.arguments
                 )
+                evidence.append(result)
             else:
                 if legacy_safe and call.function.name not in {
                     "search_restaurant_info",
@@ -194,7 +249,9 @@ async def run_agent(
             }:
                 parsed = json.loads(result)
                 if isinstance(parsed, dict) and "error" not in parsed:
-                    if call.function.name == "review_order":
+                    if call.function.name == "review_order" or parsed.get(
+                        "review_required"
+                    ):
                         review = parsed
                     elif "order_number" in parsed:
                         placed_order = parsed

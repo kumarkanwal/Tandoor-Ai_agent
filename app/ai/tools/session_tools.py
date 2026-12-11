@@ -209,7 +209,7 @@ async def update_cart_item(
     if quantity is None:
         from app.models import CartItem
 
-        selected = await cart.resolve_item(ctx.db, item)
+        selected = await cart.resolve_item(ctx.db, item, active_only=False)
         current = await ctx.db.scalar(
             select(CartItem).where(
                 CartItem.session_id == ctx.session.id,
@@ -233,9 +233,11 @@ async def view_cart(ctx: ToolContext):
 
 
 async def record_suggestion(ctx: ToolContext, kind: str, accepted: bool):
-    if kind not in {"pairing", "starter", "drink"}:
+    if kind not in {"pairing", "starter", "drink", "free_delivery"}:
         raise cart.CartError("Unknown suggestion type.")
     offered = dict(ctx.session.suggestions_offered or {})
+    if kind in offered and not (accepted and offered[kind] is False):
+        raise cart.CartError("This suggestion has already been offered.")
     offered[kind] = accepted
     ctx.session.suggestions_offered = offered
     await ctx.db.flush()

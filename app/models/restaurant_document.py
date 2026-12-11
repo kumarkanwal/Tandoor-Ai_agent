@@ -1,7 +1,7 @@
 from typing import TYPE_CHECKING, Any, Optional
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import JSON, Column, Text
+from sqlalchemy import JSON, Column, Index, Text
 from sqlmodel import Field, Relationship
 
 from app.models.base import TimestampMixin
@@ -14,6 +14,14 @@ if TYPE_CHECKING:
 
 class RestaurantDocument(TimestampMixin, table=True):
     __tablename__ = "restaurant_document"
+    __table_args__ = (
+        Index(
+            "ix_restaurant_document_embedding",
+            "embedding",
+            postgresql_using="hnsw",
+            postgresql_ops={"embedding": "vector_cosine_ops"},
+        ),
+    )
 
     id: int | None = Field(default=None, primary_key=True)
     title: str = Field(max_length=255, nullable=False)

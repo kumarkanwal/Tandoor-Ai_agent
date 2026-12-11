@@ -2,7 +2,7 @@ from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -28,11 +28,14 @@ class Settings(BaseSettings):
     embedding_model: str = "embed-v4.0"
     embedding_dimensions: int = 1024
     llm_model: str = "command-a-03-2025"
-    gst_rate: Decimal
+    gst_rate: Decimal = Field(ge=0, le=1)
     order_token_secret: SecretStr | None = None
-    delivery_min_order_pkr: Decimal = Decimal(500)
-    delivery_fee_pkr: Decimal = Decimal(100)
-    free_delivery_threshold_pkr: Decimal = Decimal(1000)
+    delivery_min_order_pkr: Decimal = Field(default=Decimal(500), ge=0)
+    delivery_fee_pkr: Decimal = Field(default=Decimal(100), ge=0)
+    free_delivery_threshold_pkr: Decimal = Field(default=Decimal(1000), ge=0)
+    allowed_origins: str = ""
+    message_rate_limit: int = Field(default=20, gt=0)
+    session_idle_hours: int = Field(default=24, gt=0)
 
 
 @lru_cache(maxsize=1)

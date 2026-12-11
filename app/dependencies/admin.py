@@ -19,5 +19,11 @@ def require_admin(x_admin_key: Annotated[str | None, Header()] = None) -> None:
 def require_admin_for_writes(
     request: Request, x_admin_key: Annotated[str | None, Header()] = None
 ) -> None:
-    if request.method not in {"GET", "HEAD", "OPTIONS"}:
+    sensitive = any(
+        request.url.path.startswith(f"/api/v1/{resource}")
+        for resource in ("ingredients", "suppliers", "recipe-items")
+    )
+    if request.method not in {"GET", "HEAD", "OPTIONS"} or (
+        sensitive and request.method in {"GET", "HEAD"}
+    ):
         require_admin(x_admin_key)

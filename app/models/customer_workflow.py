@@ -2,7 +2,7 @@ from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import DateTime, Numeric
+from sqlalchemy import DateTime, Index, Numeric
 from sqlmodel import Field
 
 from app.models.base import TimestampMixin
@@ -10,6 +10,7 @@ from app.models.base import TimestampMixin
 
 class CustomerOrder(TimestampMixin, table=True):
     __tablename__ = "customer_order"
+    __table_args__ = (Index("ix_customer_order_branch_status", "branch_id", "status"),)
 
     id: int | None = Field(default=None, primary_key=True)
     reference: str = Field(max_length=64, unique=True, nullable=False)

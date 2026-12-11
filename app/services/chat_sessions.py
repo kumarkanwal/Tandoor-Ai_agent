@@ -5,15 +5,15 @@ import re
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.agent import run_agent
 from app.ai.tools.session_tools import ToolContext
 from app.core.config import get_settings
-from app.models import ChatMessage, ChatSession
+from app.models import CartItem, ChatMessage, ChatSession
 from app.services.cart import view_cart
-from app.services.orders import confirmation_token
+from app.services.orders import confirmation_token, mask_phone_in_text
 
 GREETING = "Assalam-o-Alaikum! Welcome to Urban Tandoor & Grill 🔥 Aaj kya khana pasand karenge? Something spicy, rice, ya hamari famous dishes?"
 QUICK_REPLIES = ["🌶️ Something spicy", "🍚 Rice", "⭐ Famous dishes", "📋 Full menu"]
@@ -40,11 +40,53 @@ async def get_session(db: AsyncSession, session_id: UUID) -> ChatSession:
     session = await db.get(ChatSession, session_id)
     if session is None:
         raise SessionNotFound
-    if session.status != "active" or session.last_activity_at < datetime.now(
-        UTC
-    ) - timedelta(hours=24):
+    if session.status != "active":
         raise SessionExpired
+    if session.last_activity_at < datetime.now(UTC) - timedelta(
+        hours=get_settings().session_idle_hours
+    ):
+        session = await db.scalar(
+            select(ChatSession)
+            .where(ChatSession.id == session_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if session.status == "active" and session.last_activity_at < datetime.now(
+            UTC
+        ) - timedelta(hours=get_settings().session_idle_hours):
+            session.status = "expired"
+            await db.execute(delete(CartItem).where(CartItem.session_id == session_id))
+            await db.commit()
+            raise SessionExpired
+        if session.status != "active":
+            raise SessionExpired
     return session
+
+
+async def cleanup_expired(db: AsyncSession, idle_hours: int) -> int:
+    cutoff = datetime.now(UTC) - timedelta(hours=idle_hours)
+    sessions = list(
+        (
+            await db.scalars(
+                select(ChatSession)
+                .where(
+                    ChatSession.status == "active",
+                    ChatSession.last_activity_at < cutoff,
+                )
+                .with_for_update(skip_locked=True)
+            )
+        ).all()
+    )
+    if sessions:
+        await db.execute(
+            delete(CartItem).where(
+                CartItem.session_id.in_([session.id for session in sessions])
+            )
+        )
+        for session in sessions:
+            session.status = "expired"
+    await db.commit()
+    return len(sessions)
 
 
 async def history(
@@ -84,6 +126,11 @@ async def send_message(db: AsyncSession, session: ChatSession, text: str):
     )
     if session is None:
         raise SessionNotFound
+    if re.search(r"\bbas\s+itna\s+hi\b", text, re.IGNORECASE):
+        offered = dict(session.suggestions_offered or {})
+        for kind in ("pairing", "starter", "drink"):
+            offered.setdefault(kind, False)
+        session.suggestions_offered = offered
     messages = await history(db, session.id, 20)
     language = detect_language(text)
     settings = get_settings()
@@ -125,9 +172,15 @@ async def send_message(db: AsyncSession, session: ChatSession, text: str):
         )
         result.reply = f"Order review: {line_text}. Subtotal: PKR {bill['subtotal']}; GST: PKR {bill['gst_amount']}; delivery: PKR {bill['delivery_fee']}; total: PKR {bill['total']}. Please confirm: yes or no?"
     elif result.order:
-        result.reply = f"Your order {result.order['order_number']} is placed. Total: PKR {result.order['total']}. Payment is due at the counter or on delivery as applicable."
+        payment = (
+            "pay cash on delivery"
+            if result.order.get("payment_method") == "cash_on_delivery"
+            else "pay at the counter"
+        )
+        result.reply = f"Your order {result.order['order_number']} is placed. Total: PKR {result.order['total']}. Please {payment}."
     if token:
         result.reply = result.reply.replace(token, "[hidden]")
+    result.reply = mask_phone_in_text(result.reply)
     db.add(ChatMessage(session_id=session.id, role="user", content=text))
     for call in result.tools_used:
         try:

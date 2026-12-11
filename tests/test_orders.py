@@ -7,6 +7,7 @@ from pydantic import SecretStr
 from app.ai.tools.session_tools import ToolContext
 from app.ai.tools.session_tools import place_order as place_order_tool
 from app.models import ChatSession, CustomerOrder
+from app.services import orders
 from app.services.cart import CartError
 from app.services.orders import (
     confirmation_token,
@@ -45,6 +46,7 @@ async def test_changed_cart_rejects_confirmation() -> None:
     )
     db = Mock()
     db.scalar = AsyncMock(return_value=None)
+    db.flush = AsyncMock()
     with pytest.raises(CartError, match="cart changed"):
         await place_order(db, session, SimpleNamespace(), "token", True)
 
@@ -54,6 +56,63 @@ async def test_confirmation_cannot_apply_to_a_new_review_in_same_turn() -> None:
     context = ToolContext(session, AsyncMock(), SimpleNamespace(), True, 1, "old")
     with pytest.raises(CartError, match="review changed"):
         await place_order_tool(context, "token")
+
+
+async def test_price_change_requires_another_review(monkeypatch) -> None:
+    settings = SimpleNamespace(order_token_secret=SecretStr("secret"))
+    session = ChatSession(
+        stage="review", cart_version=1, review_version=1, review_fingerprint="a" * 64
+    )
+    token = confirmation_token(session, settings)
+    db = Mock()
+    db.scalar = AsyncMock(return_value=None)
+    db.flush = AsyncMock()
+    monkeypatch.setattr(
+        orders,
+        "current_review",
+        AsyncMock(return_value={"cart": {"bill": {"total": 999}}}),
+    )
+    result = await place_order(db, session, settings, token, True)
+    assert result["review_required"] is True
+    assert result["cart"]["bill"]["total"] == 999
+    db.add.assert_not_called()
+
+
+async def test_duplicate_confirmation_returns_existing_order() -> None:
+    order = SimpleNamespace(
+        order_number="UTG-PECHS-000001",
+        status="placed",
+        total_pkr=100,
+        payment_method="pay_at_counter",
+    )
+    db = Mock()
+    db.scalar = AsyncMock(return_value=order)
+    result = await place_order(db, ChatSession(), SimpleNamespace(), "same-token", True)
+    assert result["order_number"] == order.order_number
+    db.add.assert_not_called()
+
+
+async def test_delivery_below_minimum_reports_shortfall(monkeypatch) -> None:
+    session = ChatSession(
+        branch_id=1,
+        order_type="delivery",
+        customer_id=1,
+        delivery_address="Demo road",
+        landmark="Demo landmark",
+    )
+    db = AsyncMock()
+    monkeypatch.setattr(
+        orders,
+        "view_cart",
+        AsyncMock(
+            return_value={
+                "lines": [{"menu_item_id": 1}],
+                "bill": {"delivery_shortfall": 25},
+            }
+        ),
+    )
+    with pytest.raises(CartError, match="25 more"):
+        await orders.current_review(db, session, SimpleNamespace())
 
 
 def test_status_transition_records_history_and_guards_staff_cancellation() -> None:

@@ -19,9 +19,9 @@ def test_language_detection() -> None:
 
 async def test_expired_session_is_rejected() -> None:
     db = AsyncMock()
-    db.get.return_value = ChatSession(
-        last_activity_at=datetime.now(UTC) - timedelta(hours=25)
-    )
+    session = ChatSession(last_activity_at=datetime.now(UTC) - timedelta(hours=25))
+    db.get.return_value = session
+    db.scalar.return_value = session
     with pytest.raises(chat_sessions.SessionExpired):
         await chat_sessions.get_session(db, uuid4())
 

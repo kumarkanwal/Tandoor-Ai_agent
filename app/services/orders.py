@@ -40,6 +40,18 @@ def mask_phone(phone: str) -> str:
     return phone[:3] + "******" + phone[-4:]
 
 
+def mask_phone_in_text(text: str) -> str:
+    pattern = r"(?<!\d)(?:\+92|0)3(?:[\s-]?\d){9}(?!\d)"
+
+    def mask(match: re.Match) -> str:
+        try:
+            return mask_phone(normalize_phone(match.group()))
+        except CartError:
+            return "[phone hidden]"
+
+    return re.sub(pattern, mask, text)
+
+
 def confirmation_token(session: ChatSession, settings: Settings) -> str:
     if (
         not settings.order_token_secret
@@ -200,6 +212,7 @@ async def place_order(
             "order_number": existing.order_number,
             "status": existing.status,
             "total": existing.total_pkr,
+            "payment_method": existing.payment_method,
         }
     if (
         session.stage != "review"
@@ -208,10 +221,18 @@ async def place_order(
     ):
         raise CartError("The cart changed; please review the order again.")
     review = await current_review(db, session, settings)
-    if "missing_fields" in review or fingerprint(review) != session.review_fingerprint:
-        raise CartError(
-            "The price, availability or order details changed; please review again."
-        )
+    if "missing_fields" in review:
+        raise CartError("The order details changed; please review again.")
+    if fingerprint(review) != session.review_fingerprint:
+        session.review_fingerprint = fingerprint(review)
+        session.review_version = session.cart_version
+        session.stage = "review"
+        await db.flush()
+        return {
+            **review,
+            "review_required": True,
+            "confirmation_token": confirmation_token(session, settings),
+        }
     branch = await db.get(Branch, session.branch_id)
     customer = await db.get(Customer, session.customer_id)
     if branch is None or customer is None:
@@ -284,7 +305,12 @@ async def place_order(
         await db.delete(row)
     session.stage = "ordered"
     await db.flush()
-    return {"order_number": order_number, "status": "placed", "total": bill["total"]}
+    return {
+        "order_number": order_number,
+        "status": "placed",
+        "total": bill["total"],
+        "payment_method": order.payment_method,
+    }
 
 
 TRANSITIONS = {

@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import JSON, Column, DateTime
+from sqlalchemy import JSON, Column, DateTime, Index
 from sqlmodel import Field
 
 from app.models.base import TimestampMixin, utc_now
@@ -38,6 +38,9 @@ class ChatSession(TimestampMixin, table=True):
 
 class ChatMessage(TimestampMixin, table=True):
     __tablename__ = "chat_message"
+    __table_args__ = (
+        Index("ix_chat_message_session_created", "session_id", "created_at"),
+    )
     id: int | None = Field(default=None, primary_key=True)
     session_id: UUID = Field(foreign_key="chat_session.id", index=True)
     role: str = Field(max_length=20)

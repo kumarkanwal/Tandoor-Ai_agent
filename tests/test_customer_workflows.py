@@ -137,7 +137,7 @@ def test_draft_survives_limit_without_event_loop(monkeypatch):
         raise AssertionError("Unexpected I/O in mocked agent")
 
 
-async def test_order_review_includes_optional_available_pairing(monkeypatch):
+async def test_deprecated_chat_does_not_create_order_drafts(monkeypatch):
     draft = {
         "items": [
             {
@@ -163,10 +163,6 @@ async def test_order_review_includes_optional_available_pairing(monkeypatch):
         "app.api.v1.routes.chat.run_agent",
         AsyncMock(return_value=AgentResult(reply="review", pending_order=draft)),
     )
-    pairing = AsyncMock(
-        return_value=[{"code": "DRINK1", "name": "Drink", "price_pkr": "100"}]
-    )
-    monkeypatch.setattr("app.api.v1.routes.chat.recommend_items", pairing)
     try:
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://test"
@@ -176,9 +172,7 @@ async def test_order_review_includes_optional_available_pairing(monkeypatch):
                 json={"message": "order", "conversation_id": "review-test"},
             )
         reply = response.json()["reply"]
-        assert "Chicken Biryani" in reply and "CONFIRM ORDER" in reply
-        assert "Drink (PKR 100)" in reply and "Optional" in reply
-        pairing.assert_awaited_once()
+        assert reply == "review"
     finally:
         clear_history("review-test")
         app.dependency_overrides.clear()
