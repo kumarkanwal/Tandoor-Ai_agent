@@ -1,0 +1,172 @@
+import { ApiClient, ApiError, type Greeting } from "../api";
+import type { WidgetConfig } from "../config";
+import { element, renderText } from "../render";
+import { SessionManager } from "../session";
+import { initialState, type DisplayMessage } from "../state";
+
+const ICON = "🔥";
+export class Widget {
+  private api: ApiClient;
+  private sessions: SessionManager;
+  private state = initialState();
+  private panel = element("section", "panel");
+  private launcher = element("button", "launcher", "💬");
+  private dot = element("span", "unread");
+  private list = element("div", "messages");
+  private notice = element("button", "notice");
+  private input = element("textarea", "input");
+  private sendButton = element("button", "send", "➤");
+  private counter = element("span", "counter");
+  private branchChip = element("div", "branch-chip");
+  private restoring: Promise<void>;
+  private retryText: string | null = null;
+  private isOpen = false;
+
+  constructor(private root: ShadowRoot, private config: WidgetConfig) {
+    this.api = new ApiClient(config.apiBase);
+    this.sessions = new SessionManager(this.api);
+    this.build();
+    this.restoring = this.restore();
+    if (config.open) void this.open();
+  }
+
+  private build(): void {
+    const shell = element("div", `shell ${this.config.position}`);
+    this.launcher.type = "button";
+    this.launcher.setAttribute("aria-label", "Open chat");
+    this.launcher.append(this.dot);
+    this.launcher.addEventListener("click", () => void this.toggle());
+    const tooltip = element("span", "launcher-tooltip", "Order here");
+    const launcherWrap = element("div", "launcher-wrap");
+    launcherWrap.append(tooltip, this.launcher);
+    this.panel.hidden = true;
+    this.panel.setAttribute("aria-label", "Restaurant chat");
+    const header = element("header", "header");
+    const avatar = element("span", "header-avatar", ICON);
+    avatar.setAttribute("aria-hidden", "true");
+    const heading = element("div", "heading");
+    heading.append(element("strong", "title", this.config.title), element("span", "subtitle", this.config.subtitle), this.branchChip);
+    this.branchChip.hidden = true;
+    const newChat = element("button", "header-button", "↻");
+    newChat.type = "button"; newChat.setAttribute("aria-label", "Start a new chat");
+    newChat.addEventListener("click", () => void this.reset());
+    const close = element("button", "header-button close", "×");
+    close.type = "button"; close.setAttribute("aria-label", "Close chat");
+    close.addEventListener("click", () => this.close());
+    header.append(avatar, heading, newChat, close);
+    this.list.setAttribute("role", "log");
+    this.list.setAttribute("aria-live", "polite");
+    this.notice.type = "button";
+    this.notice.hidden = true;
+    this.notice.addEventListener("click", () => { if (this.retryText) { const text = this.retryText; this.retryText = null; void this.send(text); } else this.notice.hidden = true; });
+    const form = element("form", "composer");
+    this.input.placeholder = "Type your message…";
+    this.input.setAttribute("aria-label", "Message");
+    this.input.maxLength = 1000; this.input.rows = 1;
+    this.input.addEventListener("input", () => this.syncInput());
+    this.input.addEventListener("keydown", event => { if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); void this.send(); } });
+    this.sendButton.type = "submit"; this.sendButton.setAttribute("aria-label", "Send message");
+    form.addEventListener("submit", event => { event.preventDefault(); void this.send(); });
+    form.append(this.input, this.counter, this.sendButton);
+    this.panel.addEventListener("keydown", event => { if (event.key === "Escape") this.close(); });
+    this.panel.append(header, this.list, this.notice, form);
+    shell.append(this.panel, launcherWrap);
+    this.root.append(shell);
+    this.syncInput();
+  }
+
+  private async restore(): Promise<void> {
+    try {
+      const previous = await this.sessions.restore();
+      if (previous) {
+        this.state.session = previous.state; this.state.cart = previous.state.cart;
+        this.state.messages = previous.messages;
+        this.renderMessages();
+        await this.refreshBranch();
+      }
+    } catch (error) { this.showError(error); }
+  }
+  private async create(): Promise<void> {
+    const greeting = await this.sessions.create();
+    this.applyGreeting(greeting);
+  }
+  private applyGreeting(greeting: Greeting): void {
+    this.state.messages = [{ role: "assistant", content: greeting.greeting, created_at: new Date().toISOString(), quickReplies: greeting.quick_replies }];
+    this.state.session = null; this.state.cart = null;
+    this.renderMessages();
+  }
+  async open(): Promise<void> {
+    this.isOpen = true; this.panel.hidden = false; this.dot.classList.remove("show");
+    this.launcher.setAttribute("aria-label", "Close chat");
+    this.input.focus();
+    await this.restoring;
+    if (!this.sessions.id) { try { this.setBusy(true); await this.create(); } catch (error) { this.showError(error); } finally { this.setBusy(false); } }
+  }
+  close(): void { this.isOpen = false; this.panel.hidden = true; this.launcher.setAttribute("aria-label", "Open chat"); this.launcher.focus(); }
+  async toggle(): Promise<void> { if (this.isOpen) this.close(); else await this.open(); }
+  async reset(): Promise<void> {
+    if (this.state.busy) return;
+    this.sessions.clear(); this.state = initialState(); this.branchChip.hidden = true; this.notice.hidden = true;
+    this.renderMessages();
+    if (this.isOpen) { try { this.setBusy(true); await this.create(); } catch (error) { this.showError(error); } finally { this.setBusy(false); } }
+  }
+  private setBusy(value: boolean): void { this.state.busy = value; this.input.disabled = value; this.syncInput(); this.renderMessages(); }
+  private syncInput(): void {
+    const remaining = 1000 - this.input.value.length;
+    this.counter.textContent = remaining <= 100 ? String(remaining) : "";
+    this.sendButton.disabled = this.state.busy || !this.input.value.trim();
+  }
+  private showError(error: unknown, retry?: string): void {
+    const kind = error instanceof ApiError ? error.kind : "network";
+    this.retryText = retry ?? null;
+    this.notice.textContent = kind === "rate" ? "You're sending messages too fast. Please wait a moment." : kind === "busy" ? "Our assistant is busy right now. Please try again shortly." : kind === "expired" ? "This chat expired. Starting a new one…" : kind === "network" ? "Connection problem. Tap to retry." : "Unable to complete that. Please try again.";
+    this.notice.hidden = false;
+  }
+  async send(value?: string): Promise<void> {
+    const text = (value ?? this.input.value).trim();
+    if (!text || text.length > 1000 || this.state.busy) return;
+    this.notice.hidden = true; this.retryText = null;
+    this.input.value = "";
+    this.state.messages.push({ role: "user", content: text, created_at: new Date().toISOString() });
+    this.setBusy(true);
+    try {
+      if (!this.sessions.id) await this.create();
+      const turn = await this.api.send(this.sessions.id!, text);
+      this.state.cart = turn.cart;
+      this.state.messages.push({ role: "assistant", content: turn.reply, created_at: new Date().toISOString(), quickReplies: turn.quick_replies, dishes: turn.suggested_items, order: turn.order ?? undefined });
+      if (!this.isOpen) this.dot.classList.add("show");
+      try { this.state.session = await this.api.state(this.sessions.id!); this.state.cart = this.state.session.cart; await this.refreshBranch(); } catch { /* reply already succeeded */ }
+    } catch (error) {
+      this.state.messages.pop(); this.input.value = text;
+      if (error instanceof ApiError && error.kind === "expired") {
+        this.sessions.clear(); this.showError(error); try { await this.create(); } catch { /* keep draft */ }
+      } else this.showError(error, text);
+    } finally { this.setBusy(false); }
+  }
+  private async refreshBranch(): Promise<void> {
+    const state = this.state.session;
+    if (!state?.branch_id) { this.branchChip.hidden = true; return; }
+    try { const branch = await this.api.branch(state.branch_id); this.branchChip.textContent = `${branch.name} · ${(state.order_type ?? "").replace("_", "-")}`; this.branchChip.hidden = false; } catch { this.branchChip.hidden = true; }
+  }
+  private renderMessages(): void {
+    const atBottom = this.list.scrollHeight - this.list.scrollTop - this.list.clientHeight < 60;
+    this.list.replaceChildren();
+    this.state.messages.forEach((message, index) => this.list.append(this.messageNode(message, index === this.state.messages.length - 1)));
+    if (this.state.busy) { const typing = element("div", "typing", "●  ●  ●  typing…"); typing.setAttribute("role", "status"); this.list.append(typing); }
+    if (atBottom) this.list.scrollTop = this.list.scrollHeight;
+  }
+  private messageNode(message: DisplayMessage, latest: boolean): HTMLElement {
+    const row = element("div", `message-row ${message.role}`);
+    if (message.role === "assistant") { const avatar = element("span", "bot-avatar", ICON); avatar.setAttribute("aria-hidden", "true"); row.append(avatar); }
+    const content = element("div", "message-content");
+    const bubble = element("div", "bubble"); bubble.append(renderText(message.content));
+    bubble.title = new Date(message.created_at).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+    content.append(bubble);
+    if (latest && message.role === "assistant" && message.quickReplies?.length) {
+      const replies = element("div", "quick-replies");
+      for (const reply of message.quickReplies) { const chip = element("button", "chip", reply); chip.type = "button"; chip.addEventListener("click", () => void this.send(reply)); replies.append(chip); }
+      content.append(replies);
+    }
+    row.append(content); return row;
+  }
+}
