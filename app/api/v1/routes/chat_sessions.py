@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.core.timing import Timing, current_timing
 from app.dependencies.database import get_session
 from app.dependencies.rate_limit import limit_message
 from app.models import ChatMessage, ChatSession
@@ -151,9 +152,13 @@ async def remove_cart_item(session_id: UUID, menu_code: str, db: Database):
 @router.post("/{session_id}/messages", dependencies=[Depends(limit_message)])
 async def message(session_id: UUID, request: MessageIn, db: Database):
     started = time.perf_counter()
-    session = await load(db, session_id)
+    timing = Timing()
+    timing_token = current_timing.set(timing)
     try:
+        session = await load(db, session_id)
         result, cart = await service.send_message(db, session, request.message)
+    except HTTPException:
+        raise
     except Exception as exc:
         await db.rollback()
         logger.warning(
@@ -163,12 +168,19 @@ async def message(session_id: UUID, request: MessageIn, db: Database):
                     "session_id": str(session_id),
                     "error_type": type(exc).__name__,
                     "latency_ms": round((time.perf_counter() - started) * 1000),
+                    "route": timing.route,
+                    "llm_ms": timing.llm_ms,
+                    "embedding_ms": timing.embedding_ms,
+                    "tool_ms": timing.tool_ms,
+                    "db_ms": timing.db_ms,
                 }
             )
         )
         raise HTTPException(
             503, "Sorry, the assistant is unavailable. Please try again."
         ) from exc
+    finally:
+        current_timing.reset(timing_token)
     logger.info(
         json.dumps(
             {
@@ -176,6 +188,11 @@ async def message(session_id: UUID, request: MessageIn, db: Database):
                 "session_id": str(session_id),
                 "tools": [call["tool"] for call in result.tools_used],
                 "latency_ms": round((time.perf_counter() - started) * 1000),
+                "route": timing.route,
+                "llm_ms": timing.llm_ms,
+                "embedding_ms": timing.embedding_ms,
+                "tool_ms": timing.tool_ms,
+                "db_ms": timing.db_ms,
             }
         )
     )

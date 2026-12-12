@@ -289,13 +289,16 @@ async def run_session_tool(
 ) -> str:
     try:
         params = json.loads(arguments or "{}")
-        async with ctx.db.begin_nested():
-            if name in SESSION_FUNCTIONS:
-                result = await SESSION_FUNCTIONS[name](ctx, **params)
-            elif name in {"search_restaurant_info", "list_branches"}:
-                result = await TOOL_FUNCTIONS[name](ctx.db, **params)
-            else:
-                raise ValueError("Unknown tool")
+        from app.core.timing import measure
+
+        with measure("tool"):
+            async with ctx.db.begin_nested():
+                if name in SESSION_FUNCTIONS:
+                    result = await SESSION_FUNCTIONS[name](ctx, **params)
+                elif name in {"search_restaurant_info", "list_branches"}:
+                    result = await TOOL_FUNCTIONS[name](ctx.db, **params)
+                else:
+                    raise ValueError("Unknown tool")
         return json.dumps(result, default=str)
     except (ValueError, TypeError) as exc:
         return json.dumps({"error": str(exc)})

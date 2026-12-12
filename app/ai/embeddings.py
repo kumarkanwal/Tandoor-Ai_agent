@@ -4,6 +4,7 @@ from typing import Literal
 
 from app.ai.cohere_client import get_cohere_client
 from app.core.config import get_settings
+from app.core.timing import measure
 
 InputType = Literal["search_document", "search_query"]
 BATCH_SIZE = 90  # Cohere accepts up to 96 texts per call
@@ -17,13 +18,14 @@ async def embed_texts(
     client = get_cohere_client()
     vectors: list[list[float]] = []
     for start in range(0, len(texts), BATCH_SIZE):
-        response = await client.embed(
-            model=settings.embedding_model,
-            texts=texts[start : start + BATCH_SIZE],
-            input_type=input_type,
-            embedding_types=["float"],
-            output_dimension=settings.embedding_dimensions,
-        )
+        with measure("embedding"):
+            response = await client.embed(
+                model=settings.embedding_model,
+                texts=texts[start : start + BATCH_SIZE],
+                input_type=input_type,
+                embedding_types=["float"],
+                output_dimension=settings.embedding_dimensions,
+            )
         vectors.extend(response.embeddings.float_ or [])
     return vectors
 

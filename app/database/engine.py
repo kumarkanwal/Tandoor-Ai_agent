@@ -1,10 +1,13 @@
+import time
 from functools import lru_cache
 
+from sqlalchemy import event
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from app.core.config import get_settings
+from app.core.timing import current_timing
 
 
 class DatabaseConfigurationError(RuntimeError):
@@ -35,11 +38,22 @@ def get_engine() -> AsyncEngine:
     query.pop("ssl", None)
     url = url.set(query=query)
 
-    return create_async_engine(
+    engine = create_async_engine(
         url,
         pool_pre_ping=True,
         connect_args={"ssl": "require"},
     )
+    if isinstance(engine, AsyncEngine):
+        @event.listens_for(engine.sync_engine, "before_cursor_execute")
+        def before_cursor_execute(conn, cursor, statement, parameters, context, executemany):
+            context._chat_query_started = time.perf_counter()
+
+        @event.listens_for(engine.sync_engine, "after_cursor_execute")
+        def after_cursor_execute(conn, cursor, statement, parameters, context, executemany):
+            timing = current_timing.get()
+            if timing is not None:
+                timing.db_ms.append(round((time.perf_counter() - context._chat_query_started) * 1000, 1))
+    return engine
 
 
 async def dispose_engine() -> None:
