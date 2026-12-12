@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Urban Tandoor & Grill — Karachi</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #18110e;
+        color: #fff8ee;
+        font-family: system-ui, sans-serif;
+      }
+      header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 30px;
+        padding: 20px 7%;
+        background: #1c1614;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 13px;
+      }
+      .logo {
+        display: grid;
+        place-items: center;
+        width: 48px;
+        height: 48px;
+        border-radius: 50%;
+        background: #8c2f0d;
+        font-size: 25px;
+      }
+      .brand strong,
+      .brand small {
+        display: block;
+      }
+      .brand strong {
+        font-size: 18px;
+      }
+      .brand small {
+        color: #c4b8ad;
+        font-size: 12px;
+      }
+      nav {
+        display: flex;
+        gap: 28px;
+      }
+      a {
+        color: inherit;
+        text-decoration: none;
+      }
+      nav a {
+        color: #e5d9cf;
+        font-size: 14px;
+      }
+      main {
+        overflow: hidden;
+      }
+      .hero {
+        min-height: 610px;
+        padding: 100px 7%;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        align-items: center;
+        gap: 40px;
+        background: radial-gradient(
+          circle at 75% 45%,
+          #9d4924 0,
+          #3b2118 28%,
+          #1b1411 64%
+        );
+      }
+      .eyebrow {
+        color: #f7a85e;
+        text-transform: uppercase;
+        letter-spacing: 0.2em;
+        font-size: 12px;
+        font-weight: 700;
+      }
+      h1 {
+        max-width: 650px;
+        margin: 16px 0;
+        font-family: Georgia, serif;
+        font-size: clamp(45px, 5vw, 76px);
+        line-height: 1.06;
+        letter-spacing: -0.035em;
+      }
+      .lead {
+        color: #e2cdc0;
+        line-height: 1.6;
+        max-width: 460px;
+        font-size: 18px;
+      }
+      .cta {
+        display: inline-block;
+        margin-top: 24px;
+        background: #c2410c;
+        padding: 15px 23px;
+        border-radius: 7px;
+        font-weight: 700;
+      }
+      .plate {
+        justify-self: center;
+        display: grid;
+        place-items: center;
+        width: min(34vw, 430px);
+        aspect-ratio: 1;
+        border: 15px solid #51382b;
+        border-radius: 50%;
+        background: radial-gradient(
+          circle,
+          #e69d4a,
+          #8e3514 48%,
+          #291915 50%,
+          #17110e 70%
+        );
+        box-shadow:
+          0 25px 75px #0009,
+          inset 0 0 35px #0008;
+        font-size: clamp(90px, 12vw, 180px);
+        transform: rotate(-8deg);
+      }
+      .features {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 30px;
+        padding: 36px 7%;
+        background: #f9f4ee;
+        color: #2e201a;
+      }
+      .features article {
+        display: flex;
+        gap: 14px;
+        align-items: center;
+      }
+      .features span {
+        font-size: 30px;
+      }
+      .features h2 {
+        font-size: 15px;
+        margin: 0 0 4px;
+      }
+      .features p {
+        margin: 0;
+        color: #75655c;
+        font-size: 13px;
+      }
+      footer {
+        text-align: center;
+        padding: 35px;
+        color: #c6b5aa;
+        font-size: 13px;
+      }
+      @media (max-width: 700px) {
+        header {
+          padding: 16px 5%;
+        }
+        nav {
+          display: none;
+        }
+        .hero {
+          grid-template-columns: 1fr;
+          padding: 65px 7%;
+          min-height: 0;
+        }
+        .plate {
+          width: min(70vw, 320px);
+        }
+        .features {
+          grid-template-columns: 1fr;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <span class="logo" aria-hidden="true">🔥</span>
+        <div>
+          <strong>Urban Tandoor & Grill</strong
+          ><small>Pakistani Cuisine · Karachi</small>
+        </div>
+      </div>
+      <nav aria-label="Main navigation">
+        <a href="#home">Home</a><a href="#menu">Menu</a
+        ><a href="#dining">Dining</a><a href="#contact">Contact</a>
+      </nav>
+    </header>
+    <main id="home">
+      <section class="hero">
+        <div>
+          <span class="eyebrow">A taste of Karachi · Open 24/7</span>
+          <h1>Authentic Pakistani flavours, made to share.</h1>
+          <p class="lead">
+            Sizzling tandoor grills, fragrant rice and the dishes that bring
+            everyone together.
+          </p>
+          <a class="cta" href="#menu">Explore our favourites →</a>
+        </div>
+        <div class="plate" aria-hidden="true">🍛</div>
+      </section>
+      <section class="features" id="menu">
+        <article>
+          <span>🍽️</span>
+          <div>
+            <h2>Dine in</h2>
+            <p>A warm welcome, any time.</p>
+          </div>
+        </article>
+        <article>
+          <span>🥡</span>
+          <div>
+            <h2>Order online</h2>
+            <p>Your favourites, made fresh.</p>
+          </div>
+        </article>
+        <article id="dining">
+          <span>👨‍👩‍👧‍👦</span>
+          <div>
+            <h2>Gather together</h2>
+            <p>Good food is better shared.</p>
+          </div>
+        </article>
+      </section>
+    </main>
+    <footer id="contact">
+      Urban Tandoor & Grill · PECHS & Gulshan-e-Iqbal · Karachi
+    </footer>
+    <script
+      src="http://localhost:8000/widget/urban-tandoor-widget.js"
+      data-api-base="http://localhost:8000"
+      defer
+    ></script>
+  </body>
+</html>

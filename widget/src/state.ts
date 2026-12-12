@@ -1,7 +1,14 @@
-import type { Cart, Dish, Message, Order, SessionState } from "./api";
+import type {
+  Cart,
+  Dish,
+  Message,
+  Order,
+  QuickReply,
+  SessionState,
+} from "./api";
 
 export interface DisplayMessage extends Message {
-  quickReplies?: string[];
+  quickReplies?: QuickReply[];
   dishes?: Dish[];
   order?: Order;
 }

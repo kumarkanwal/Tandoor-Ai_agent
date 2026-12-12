@@ -28,6 +28,8 @@ style.textContent = css;
 root.append(style);
 host.style.setProperty("--brand", config.primaryColor);
 host.style.setProperty("--brand-text", brandTextColor(config.primaryColor));
+if (config.width) host.style.setProperty("--widget-width", config.width);
+if (config.height) host.style.setProperty("--widget-height", config.height);
 document.body.append(host);
 const widget = new Widget(root, config);
 window.UrbanTandoorChat = {

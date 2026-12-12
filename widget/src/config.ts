@@ -5,6 +5,9 @@ export interface WidgetConfig {
   primaryColor: string;
   position: "left" | "right";
   open: boolean;
+  mode?: "floating" | "centered";
+  width?: string;
+  height?: string;
 }
 
 export function readConfig(script: HTMLScriptElement | null): WidgetConfig {
@@ -16,7 +19,10 @@ export function readConfig(script: HTMLScriptElement | null): WidgetConfig {
     subtitle: data?.subtitle || "Usually replies instantly",
     primaryColor: /^#[\da-f]{6}$/i.test(color) ? color : "#C2410C",
     position: data?.position === "left" ? "left" : "right",
-    open: data?.open === "true",
+    open: data?.mode === "centered" || data?.open === "true",
+    mode: data?.mode === "centered" ? "centered" : "floating",
+    width: data?.width && /^\d+(px|vh|vw|%)$/.test(data.width) ? data.width : undefined,
+    height: data?.height && /^\d+(px|vh|vw|%)$/.test(data.height) ? data.height : undefined,
   };
 }
 

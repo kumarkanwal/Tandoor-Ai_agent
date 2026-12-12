@@ -1,4 +1,5 @@
 export type Money = string | number;
+export type QuickReply = string | { label: string; action: string };
 export interface Dish {
   menu_code: string;
   name: string;
@@ -57,11 +58,11 @@ export interface Message {
 export interface Greeting {
   session_id: string;
   greeting: string;
-  quick_replies: string[];
+  quick_replies: QuickReply[];
 }
 export interface Turn {
   reply: string;
-  quick_replies: string[];
+  quick_replies: QuickReply[];
   stage: string;
   cart: Cart;
   order: Order | null;
@@ -83,9 +84,13 @@ export class ApiClient {
     public base: string,
     private timeout = 20_000,
   ) {}
-  async request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  async request<T>(
+    path: string,
+    options: RequestInit = {},
+    timeout = this.timeout,
+  ): Promise<T> {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.timeout);
+    const timer = setTimeout(() => controller.abort(), timeout);
     try {
       const response = await fetch(`${this.base}/api/v1${path}`, {
         ...options,
@@ -127,11 +132,24 @@ export class ApiClient {
   history(id: string): Promise<Message[]> {
     return this.request(`/chat/sessions/${encodeURIComponent(id)}/messages`);
   }
-  send(id: string, message: string): Promise<Turn> {
-    return this.request(`/chat/sessions/${encodeURIComponent(id)}/messages`, {
-      method: "POST",
-      body: JSON.stringify({ message }),
-    });
+  send(
+    id: string,
+    message: string,
+    action?: string,
+    clientMessageId?: string,
+  ): Promise<Turn> {
+    return this.request(
+      `/chat/sessions/${encodeURIComponent(id)}/messages`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          message,
+          action,
+          client_message_id: clientMessageId,
+        }),
+      },
+      60_000,
+    );
   }
   add(id: string, menuCode: string, quantity = 1): Promise<{ cart: Cart }> {
     return this.request(`/chat/sessions/${encodeURIComponent(id)}/cart/items`, {

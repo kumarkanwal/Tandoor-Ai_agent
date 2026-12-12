@@ -7,6 +7,17 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
+it("opens centered mode without launcher or close control", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ session_id: "abc", greeting: "Welcome", quick_replies: [] }), { status: 200 })));
+  const root = document.createElement("div").attachShadow({ mode: "open" });
+  const widget = new Widget(root, { apiBase: "http://localhost:8000", title: "Urban", subtitle: "Hello", primaryColor: "#C2410C", position: "right", open: false, mode: "centered" });
+  await vi.waitFor(() => expect(root.querySelector(".panel")?.hasAttribute("hidden")).toBe(false));
+  expect(root.querySelector(".shell")?.classList.contains("centered")).toBe(true);
+  expect(root.querySelector(".close")?.hasAttribute("hidden")).toBe(true);
+  widget.close();
+  expect(root.querySelector(".panel")?.hasAttribute("hidden")).toBe(false);
+});
+
 it("sends a greeting quick reply as a guest message", async () => {
   const fetchMock = vi.fn(
     async (input: RequestInfo | URL, _init?: RequestInit) => {
@@ -53,7 +64,10 @@ it("sends a greeting quick reply as a guest message", async () => {
     String(url).endsWith("/messages"),
   );
   expect(send).toBeDefined();
-  expect(JSON.parse(String(send?.[1]?.body))).toEqual({ message: "🍚 Rice" });
+  expect(JSON.parse(String(send?.[1]?.body))).toMatchObject({
+    message: "🍚 Rice",
+    client_message_id: expect.any(String),
+  });
   expect(root.textContent).toContain("🍚 Rice");
 });
 
@@ -197,7 +211,7 @@ it("asks through chat when a dish is added before choosing order details", async
         String(url).endsWith("/messages") && init?.method === "POST",
     );
     expect(calls).toHaveLength(2);
-    expect(JSON.parse(String(calls[1][1]?.body))).toEqual({
+    expect(JSON.parse(String(calls[1][1]?.body))).toMatchObject({
       message: "Add 1 Biryani",
     });
   });

@@ -10,6 +10,7 @@
     "Segoe UI",
     sans-serif;
   color: var(--ink);
+  font-size: 15px;
 }
 *,
 *::before,
@@ -53,8 +54,8 @@ textarea:focus-visible {
   gap: 12px;
 }
 .launcher {
-  width: 60px;
-  height: 60px;
+  width: 64px;
+  height: 64px;
   border: 0;
   border-radius: 50%;
   background: var(--brand);
@@ -89,8 +90,8 @@ textarea:focus-visible {
 .panel {
   display: flex;
   flex-direction: column;
-  width: 380px;
-  height: min(600px, calc(100dvh - 120px));
+  width: var(--widget-width, 420px);
+  height: var(--widget-height, min(720px, 85vh));
   background: #fff;
   border-radius: 22px;
   overflow: hidden;
@@ -208,6 +209,7 @@ textarea:focus-visible {
   margin-top: 10px;
 }
 .chip {
+  min-height: 40px;
   padding: 7px 11px;
   border: 1px solid #c2410c;
   border-radius: 99px;
@@ -279,7 +281,7 @@ textarea:focus-visible {
   scroll-snap-type: x mandatory;
 }
 .dish-card {
-  flex: 0 0 142px;
+  flex: 0 0 160px;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -463,7 +465,18 @@ textarea:focus-visible {
   font-weight: 700;
   font-size: 11px;
 }
-@media (max-width: 479px) {
+.shell.centered {
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+}
+.shell.centered .panel {
+  width: var(--widget-width, 480px);
+  height: var(--widget-height, 85vh);
+}
+.shell.centered .launcher-wrap {
+  display: none;
+}
+@media (max-width: 599px) {
   .shell {
     bottom: 16px;
   }
@@ -479,6 +492,14 @@ textarea:focus-visible {
     width: 100%;
     height: 100dvh;
     border-radius: 0;
+  }
+  .shell.centered {
+    inset: 0;
+    transform: none;
+  }
+  .shell.centered .panel {
+    width: 100vw;
+    height: 100dvh;
   }
   .header {
     padding-top: max(18px, env(safe-area-inset-top));

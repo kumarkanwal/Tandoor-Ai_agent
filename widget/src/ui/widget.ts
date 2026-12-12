@@ -34,6 +34,9 @@ export class Widget {
   private undoTimer: ReturnType<typeof setTimeout> | null = null;
   private restoring: Promise<void>;
   private retryText: string | null = null;
+  private retryAction: string | undefined;
+  private retryId: string | undefined;
+  private thinking = false;
   private isOpen = false;
   private followMessages = true;
   private renderingMessages = false;
@@ -48,11 +51,11 @@ export class Widget {
     this.sessions = new SessionManager(this.api);
     this.build();
     this.restoring = this.restore();
-    if (config.open) void this.open();
+    if (config.open || config.mode === "centered") void this.open();
   }
 
   private build(): void {
-    const shell = element("div", `shell ${this.config.position}`);
+    const shell = element("div", `shell ${this.config.position} ${this.config.mode ?? "floating"}`);
     this.launcher.type = "button";
     this.launcher.setAttribute("aria-label", "Open chat");
     this.launcher.append(this.dot);
@@ -63,6 +66,8 @@ export class Widget {
       /* storage is optional */
     }
     this.launcherWrap.append(this.tooltip, this.launcher);
+    this.tooltip.textContent = "Order karein 🍽️";
+    setTimeout(() => { this.tooltip.hidden = true; }, 10000);
     this.panel.hidden = true;
     this.panel.setAttribute("aria-label", "Restaurant chat");
     const header = element("header", "header");
@@ -81,6 +86,7 @@ export class Widget {
     newChat.addEventListener("click", () => void this.reset());
     const close = element("button", "header-button close", "×");
     close.type = "button";
+    close.hidden = this.config.mode === "centered";
     close.setAttribute("aria-label", "Close chat");
     close.addEventListener("click", () => this.close());
     header.append(avatar, heading, newChat, close);
@@ -130,8 +136,10 @@ export class Widget {
         void undo();
       } else if (this.retryText) {
         const text = this.retryText;
+        const action = this.retryAction;
+        const id = this.retryId;
         this.retryText = null;
-        void this.send(text);
+        void this.send(text, action, id);
       } else {
         this.notice.hidden = true;
         this.restoring = this.restore();
@@ -235,6 +243,7 @@ export class Widget {
     if (this.isOpen && !this.input.disabled) this.input.focus();
   }
   close(): void {
+    if (this.config.mode === "centered") return;
     this.isOpen = false;
     this.panel.hidden = true;
     this.launcherWrap.hidden = false;
@@ -293,15 +302,21 @@ export class Widget {
               : "Unable to complete that. Please try again.";
     this.notice.hidden = false;
   }
-  async send(value?: string): Promise<void> {
+  async send(value?: string, action?: string, retryId?: string): Promise<void> {
     const text = (value ?? this.input.value).trim();
     if (!text || text.length > 1000 || this.state.busy) return;
     this.notice.hidden = true;
     this.retryText = null;
+    this.retryAction = action;
+    this.retryId = retryId ?? crypto.randomUUID();
     this.input.value = "";
     let appended = false;
     const historySize = this.state.messages.length;
     this.setBusy(true);
+    const thinkingTimer = setTimeout(() => {
+      this.thinking = true;
+      this.renderMessages();
+    }, 6000);
     try {
       if (!this.sessions.id) await this.create();
       this.state.messages.push({
@@ -311,7 +326,12 @@ export class Widget {
       });
       appended = true;
       this.renderMessages();
-      const turn = await this.api.send(this.sessions.id!, text);
+      const turn = await this.api.send(
+        this.sessions.id!,
+        text,
+        action,
+        this.retryId,
+      );
       this.state.cart = turn.cart;
       this.state.messages.push({
         role: "assistant",
@@ -352,6 +372,8 @@ export class Widget {
         }
       } else this.showError(error, text);
     } finally {
+      clearTimeout(thinkingTimer);
+      this.thinking = false;
       this.setBusy(false);
     }
   }
@@ -435,23 +457,7 @@ export class Widget {
     );
   }
   private async addDish(dish: Dish): Promise<void> {
-    if (!this.sessions.id || this.state.busy) return;
-    let askForDetails = false;
-    this.setBusy(true);
-    try {
-      const result = await this.api.add(this.sessions.id, dish.menu_code);
-      this.state.cart = result.cart;
-      this.cartExpanded = true;
-    } catch (error) {
-      if (error instanceof ApiError && error.kind === "details")
-        askForDetails = true;
-      else if (error instanceof ApiError && error.kind === "expired")
-        await this.restartExpired(error);
-      else this.showError(error);
-    } finally {
-      this.setBusy(false);
-    }
-    if (askForDetails) await this.send(`Add 1 ${dish.name}`);
+    await this.send(`Add 1 ${dish.name}`, `add_item:${dish.menu_code}`);
   }
   private async changeQuantity(
     line: CartLine,
@@ -518,7 +524,11 @@ export class Widget {
       ),
     );
     if (this.state.busy) {
-      const typing = element("div", "typing", "●  ●  ●  typing…");
+      const typing = element(
+        "div",
+        "typing",
+        this.thinking ? "Thinking about your order…" : "●  ●  ●  typing…",
+      );
       typing.setAttribute("role", "status");
       this.list.append(typing);
     }
@@ -573,9 +583,11 @@ export class Widget {
     ) {
       const replies = element("div", "quick-replies");
       for (const reply of message.quickReplies) {
-        const chip = element("button", "chip", reply);
+        const label = typeof reply === "string" ? reply : reply.label;
+        const action = typeof reply === "string" ? undefined : reply.action;
+        const chip = element("button", "chip", label);
         chip.type = "button";
-        chip.addEventListener("click", () => void this.send(reply));
+        chip.addEventListener("click", () => void this.send(label, action));
         replies.append(chip);
       }
       content.append(replies);
