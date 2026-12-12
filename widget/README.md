@@ -32,10 +32,9 @@ original text. Order cards can be reconstructed from the backend's deterministic
 placed-order receipt. If a message times out, the widget checks persisted history
 before offering a retry, reducing the chance of repeating a completed action.
 
-In a live demo the model initially supplied `dine-in` to a backend tool that
-expects `dine_in`, so it asked for the branch again. Explicitly specifying the
-`dine_in` order type allowed the flow to proceed; the widget does not alter the
-guest's message or the existing order-details validation.
+The backend accepts common order-type and branch variants, including `dine-in`,
+`dine in`, `pickup`, `PECHS branch`, and `Gulshan-e-Iqbal`. The widget sends the
+guest's message without rewriting it.
 
 ## Development
 

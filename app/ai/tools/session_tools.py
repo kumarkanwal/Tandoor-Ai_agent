@@ -1,5 +1,6 @@
 """Tools scoped to a server-owned chat session."""
 
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from math import ceil
@@ -138,6 +139,47 @@ async def check_serving(
     }
 
 
+def normalize_order_type(value: str) -> str:
+    normalized = re.sub(r"[\s-]+", "_", value.strip().casefold())
+    aliases = {
+        "dine_in": "dine_in",
+        "dinein": "dine_in",
+        "table": "dine_in",
+        "table_par": "dine_in",
+        "takeaway": "takeaway",
+        "take_away": "takeaway",
+        "pickup": "takeaway",
+        "pick_up": "takeaway",
+        "parcel": "takeaway",
+        "le_jayenge": "takeaway",
+        "delivery": "delivery",
+        "home_delivery": "delivery",
+        "deliver": "delivery",
+        "ghar_par": "delivery",
+    }
+    try:
+        return aliases[normalized]
+    except KeyError as exc:
+        raise cart.CartError("Choose dine_in, takeaway, or delivery.") from exc
+
+
+def normalize_branch_code(value: str) -> str | None:
+    normalized = re.sub(r"[^a-z0-9]+", " ", value.strip().casefold()).strip()
+    aliases = {
+        "pechs": "UTG-KHI-001",
+        "pechs branch": "UTG-KHI-001",
+        "branch pechs": "UTG-KHI-001",
+        "utg khi 001": "UTG-KHI-001",
+        "gulshan": "UTG-KHI-002",
+        "gulshan branch": "UTG-KHI-002",
+        "branch gulshan": "UTG-KHI-002",
+        "gulshan e iqbal": "UTG-KHI-002",
+        "gulshan e iqbal branch": "UTG-KHI-002",
+        "utg khi 002": "UTG-KHI-002",
+    }
+    return aliases.get(normalized)
+
+
 async def set_order_details(
     ctx: ToolContext,
     order_type: str | None = None,
@@ -145,8 +187,8 @@ async def set_order_details(
     party_size: int | None = None,
     scheduled_for: str | None = None,
 ):
-    if order_type is not None and order_type not in {"dine_in", "takeaway", "delivery"}:
-        raise cart.CartError("Choose dine_in, takeaway, or delivery.")
+    if order_type is not None:
+        order_type = normalize_order_type(order_type)
     if party_size is not None and not 1 <= party_size <= 100:
         raise cart.CartError("Please provide a party size from 1 to 100.")
     parsed_time = None
@@ -160,16 +202,25 @@ async def set_order_details(
                 "Please provide a scheduled time with a timezone."
             ) from exc
     branch_record = None
-    if branch:
+    if branch is not None:
+        branch = branch.strip()
+        if not branch:
+            raise cart.CartError("Please choose one of the listed branches.")
+        branch_code = normalize_branch_code(branch)
+        branch_filter = (
+            Branch.branch_code == branch_code
+            if branch_code
+            else (
+                Branch.name.ilike(f"%{branch}%")
+                | Branch.branch_code.ilike(f"%{branch}%")
+            )
+        )
         rows = list(
             (
                 await ctx.db.scalars(
                     select(Branch).where(
                         Branch.is_active.is_(True),
-                        (
-                            Branch.name.ilike(f"%{branch}%")
-                            | Branch.branch_code.ilike(f"%{branch}%")
-                        ),
+                        branch_filter,
                     )
                 )
             ).all()

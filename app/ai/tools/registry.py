@@ -199,7 +199,15 @@ SESSION_SCHEMAS = [
         "set_order_details",
         "Set branch, order type, party size or scheduled time.",
         {
-            "order_type": _STRING,
+            "order_type": {
+                "type": "string",
+                "enum": ["dine_in", "takeaway", "delivery"],
+                "description": (
+                    "dine-in / dine in / table par = dine_in; "
+                    "takeaway / take away / pickup / le jayenge = takeaway; "
+                    "delivery / ghar par = delivery."
+                ),
+            },
             "branch": _STRING,
             "party_size": _INTEGER,
             "scheduled_for": _STRING,
