@@ -159,8 +159,7 @@ export function cartPanel(
     billRow("Subtotal", cart.bill.subtotal),
     billRow(`GST (${Number(cart.bill.gst_rate) * 100}%)`, cart.bill.gst_amount),
   );
-  if (positive(cart.bill.delivery_fee))
-    bill.append(billRow("Delivery fee", cart.bill.delivery_fee));
+  bill.append(billRow("Delivery fee", cart.bill.delivery_fee));
   bill.append(billRow("Total", cart.bill.total, "bill-row bill-total"));
   if (positive(cart.bill.delivery_shortfall))
     bill.append(

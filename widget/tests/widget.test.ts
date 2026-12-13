@@ -7,6 +7,36 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
+it.each(["floating", "centered"] as const)("shows a top cart ribbon and closes its dropdown in %s mode", async (mode) => {
+  const cart = { lines: [{ menu_item_id: 1, menu_code: "M1", name: "Chicken Tikka", quantity: 1, unit_price: 1200, line_total: 1200, image_url: null, serves_persons: 1, course: "main", note: null }], bill: { subtotal: 1200, gst_rate: .15, gst_amount: 180, delivery_fee: 0, total: 1380, delivery_shortfall: 0, free_delivery_shortfall: 0 } };
+  const empty = { lines: [], bill: cart.bill };
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const body = url.endsWith("/chat/sessions") ? { session_id: "abc", greeting: "Welcome", quick_replies: [] } :
+      url.endsWith("/messages") && init?.method === "POST" ? { reply: "Added", quick_replies: [], cart, stage: "cart", order: null, suggested_items: [] } :
+      { session_id: "abc", stage: "cart", branch_id: null, order_type: "dine_in", cart };
+    return new Response(JSON.stringify(body), { status: 200 });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = host.attachShadow({ mode: "open" });
+  const widget = new Widget(root, { apiBase: "http://localhost:8000", title: "Urban", subtitle: "Hello", primaryColor: "#C2410C", position: "right", open: false, mode });
+  await widget.open();
+  expect(root.querySelector(".cart-bar")).toBeNull();
+  await widget.send("Add Chicken Tikka");
+  const area = root.querySelector(".cart-area")!;
+  expect(area.previousElementSibling?.classList.contains("header")).toBe(true);
+  expect(area.nextElementSibling?.classList.contains("messages")).toBe(true);
+  expect(area.textContent).toContain("1 item · Rs 1,380");
+  expect(area.textContent).toContain("+1 Chicken Tikka");
+  (area.querySelector(".cart-bar") as HTMLButtonElement).click();
+  expect(area.querySelector(".cart-body")?.textContent).toContain("Delivery fee");
+  (root.querySelector(".messages") as HTMLElement).click();
+  expect(area.querySelector(".cart-body")).toBeNull();
+  expect(empty.lines).toHaveLength(0);
+});
+
 it("opens centered mode without launcher or close control", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ session_id: "abc", greeting: "Welcome", quick_replies: [] }), { status: 200 })));
   const root = document.createElement("div").attachShadow({ mode: "open" });

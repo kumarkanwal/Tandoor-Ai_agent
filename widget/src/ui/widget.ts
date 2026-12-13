@@ -29,6 +29,8 @@ export class Widget {
   private branchChip = element("div", "branch-chip");
   private cartArea = element("div", "cart-area");
   private cartExpanded = false;
+  private cartToast: string | null = null;
+  private cartToastTimer: ReturnType<typeof setTimeout> | null = null;
   private branchName: string | null = null;
   private undoAction: (() => Promise<void>) | null = null;
   private undoTimer: ReturnType<typeof setTimeout> | null = null;
@@ -168,7 +170,19 @@ export class Widget {
     this.panel.addEventListener("keydown", (event) => {
       if (event.key === "Escape") this.close();
     });
-    this.panel.append(header, this.list, this.cartArea, this.notice, form);
+    this.panel.append(header, this.cartArea, this.list, this.notice, form);
+    this.root.addEventListener("click", (event) => {
+      if (this.cartExpanded && !event.composedPath().includes(this.cartArea)) {
+        this.cartExpanded = false;
+        this.renderCart();
+      }
+    });
+    document.addEventListener("click", (event) => {
+      if (this.cartExpanded && !event.composedPath().includes(this.root.host)) {
+        this.cartExpanded = false;
+        this.renderCart();
+      }
+    });
     shell.append(this.panel, this.launcherWrap);
     this.root.append(shell);
     this.syncInput();
@@ -332,7 +346,7 @@ export class Widget {
         action,
         this.retryId,
       );
-      this.state.cart = turn.cart;
+      this.updateCart(turn.cart);
       this.state.messages.push({
         role: "assistant",
         content: turn.reply,
@@ -344,7 +358,7 @@ export class Widget {
       if (!this.isOpen) this.dot.classList.add("show");
       try {
         this.state.session = await this.api.state(this.sessions.id!);
-        this.state.cart = this.state.session.cart;
+        this.updateCart(this.state.session.cart);
         await this.refreshBranch();
       } catch {
         /* reply already succeeded */
@@ -438,7 +452,10 @@ export class Widget {
   }
   private renderCart(): void {
     this.cartArea.replaceChildren();
-    if (!this.state.cart?.lines.length) return;
+    if (!this.state.cart?.lines.length) {
+      this.cartExpanded = false;
+      return;
+    }
     this.cartArea.append(
       cartPanel(
         this.config.apiBase,
@@ -455,6 +472,28 @@ export class Widget {
         this.state.busy,
       ),
     );
+    if (this.cartToast) {
+      const toast = element("div", "cart-toast", this.cartToast);
+      toast.setAttribute("role", "status");
+      this.cartArea.append(toast);
+      this.cartArea.querySelector(".cart-bar")?.classList.add("cart-pulse");
+    }
+  }
+  private updateCart(cart: typeof this.state.cart): void {
+    const old = new Map(this.state.cart?.lines.map((line) => [line.menu_code, line.quantity]) ?? []);
+    const added = cart?.lines.filter((line) => line.quantity > (old.get(line.menu_code) ?? 0)) ?? [];
+    this.state.cart = cart;
+    if (added.length) {
+      const line = added[0];
+      const quantity = line.quantity - (old.get(line.menu_code) ?? 0);
+      this.cartToast = `+${quantity} ${line.name}`;
+      if (this.cartToastTimer) clearTimeout(this.cartToastTimer);
+      this.cartToastTimer = setTimeout(() => {
+        this.cartToast = null;
+        this.renderCart();
+      }, 2000);
+    }
+    this.renderCart();
   }
   private async addDish(dish: Dish): Promise<void> {
     await this.send(`Add 1 ${dish.name}`, `add_item:${dish.menu_code}`);
@@ -472,14 +511,14 @@ export class Widget {
         quantity === 0
           ? await this.api.remove(this.sessions.id, line.menu_code)
           : await this.api.update(this.sessions.id, line.menu_code, quantity);
-      this.state.cart = result.cart;
+      this.updateCart(result.cart);
       if (quantity === 0) {
         const id = this.sessions.id;
         this.undoAction = async () => {
           if (this.sessions.id !== id || this.state.busy) return;
           this.setBusy(true);
           try {
-            this.state.cart = (await this.api.add(id, line.menu_code)).cart;
+            this.updateCart((await this.api.add(id, line.menu_code)).cart);
           } catch (error) {
             if (error instanceof ApiError && error.kind === "expired")
               await this.restartExpired(error);
