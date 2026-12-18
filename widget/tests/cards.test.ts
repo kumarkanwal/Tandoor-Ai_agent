@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Cart, Dish, Order } from "../src/api";
-import { cartPanel, dishCards, orderCard } from "../src/ui/cards";
+import { cartPanel, dishCards, orderCard, reviewReceipt } from "../src/ui/cards";
 
 const cart: Cart = {
   lines: [
@@ -95,4 +95,14 @@ describe("cart and dish cards", () => {
     node.querySelector("button")!.click();
     expect(track).toHaveBeenCalledWith(order.order_number);
   });
+});
+
+it("renders the reviewed amounts and item quantities as a receipt", () => {
+  const node = reviewReceipt({...cart,branch:"PECHS",order_type:"delivery",party_size:null},"2026-12-18T12:00:00Z");
+  expect(node.textContent).toContain("PECHS · Delivery");
+  expect(node.textContent).toContain("2 × Rs 400");
+  expect(node.textContent).toContain("GST (15%)Rs 120");
+  expect(node.textContent).toContain("DeliveryRs 100");
+  expect(node.querySelector(".receipt-total")?.textContent).toBe("TotalRs 1,020");
+  expect(node.textContent).toContain("Cash on delivery");
 });

@@ -88,6 +88,13 @@ async def messages(session_id: UUID, db: Database):
             "role": item.role,
             "content": mask_phone_in_text(item.content),
             "created_at": item.created_at,
+            **(
+                {"receipt": item.tool_args["receipt"]}
+                if item.role == "assistant"
+                and item.tool_args
+                and "receipt" in item.tool_args
+                else {}
+            ),
         }
         for item in items
     ]
@@ -231,6 +238,7 @@ async def message(
     )
     return {
         "reply": result.reply,
+        "receipt": getattr(result, "receipt", None),
         "quick_replies": getattr(result, "quick_replies", []),
         "stage": session.stage,
         "cart": cart,

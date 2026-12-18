@@ -7,6 +7,7 @@ from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
+from fastapi.encoders import jsonable_encoder
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,6 +16,7 @@ from app.ai.tools.session_tools import ToolContext
 from app.core.config import get_settings
 from app.database.session import get_session_factory
 from app.models import (
+    Branch,
     CartItem,
     ChatMessage,
     ChatSession,
@@ -371,11 +373,41 @@ async def send_message(
     if result.review and "confirmation_token" in result.review:
         review_cart = result.review["cart"]
         bill = review_cart["bill"]
-        line_text = ", ".join(
-            f"{line['quantity']} x {line['name']} = PKR {line['line_total']}"
-            for line in review_cart["lines"]
+        branch_name = await db.scalar(
+            select(Branch.name).where(Branch.id == session.branch_id)
         )
-        result.reply = f"Order review: {line_text}. Subtotal: PKR {bill['subtotal']}; GST: PKR {bill['gst_amount']}; delivery: PKR {bill['delivery_fee']}; total: PKR {bill['total']}. Please confirm: yes or no?"
+        # Keep a public, immutable bill snapshot. Never expose the review token or customer details.
+        result.receipt = jsonable_encoder(
+            {
+                "branch": branch_name if isinstance(branch_name, str) else None,
+                "order_type": session.order_type,
+                "party_size": session.party_size
+                if session.order_type == "dine_in"
+                else None,
+                "lines": [
+                    {
+                        k: line[k]
+                        for k in ("name", "quantity", "unit_price", "line_total")
+                    }
+                    for line in review_cart["lines"]
+                ],
+                "bill": bill,
+            }
+        )
+        result.reply = "\n".join(
+            [
+                "Order review",
+                *(
+                    f"{line['quantity']} × {line['name']} @ PKR {line['unit_price']} = PKR {line['line_total']}"
+                    for line in review_cart["lines"]
+                ),
+                f"Subtotal: PKR {bill['subtotal']}",
+                f"GST: PKR {bill['gst_amount']}",
+                f"Delivery: PKR {bill['delivery_fee']}",
+                f"Total: PKR {bill['total']}",
+                "Please confirm your order or make changes.",
+            ]
+        )
     elif result.order:
         payment = (
             "pay cash on delivery"
@@ -420,7 +452,14 @@ async def send_message(
             )
         )
     records.append(
-        ChatMessage(session_id=session.id, role="assistant", content=result.reply)
+        ChatMessage(
+            session_id=session.id,
+            role="assistant",
+            content=result.reply,
+            tool_args={"receipt": result.receipt}
+            if getattr(result, "receipt", None)
+            else None,
+        )
     )
     deferred = []
     for record in records:
@@ -443,8 +482,6 @@ async def send_message(
         session.stage = "cart" if final_cart["lines"] else "browsing"
     session.last_activity_at = datetime.now(UTC)
     if client_message_id:
-        from fastapi.encoders import jsonable_encoder
-
         db.add(
             ChatTurn(
                 session_id=session.id,

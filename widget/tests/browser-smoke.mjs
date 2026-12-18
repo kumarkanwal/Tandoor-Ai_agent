@@ -87,6 +87,7 @@ try {
           reply: "Order review: Chicken Karahi. Please confirm: yes or no?",
           quick_replies: [],
           stage: "review",
+          receipt: {...getCart(),branch:"PECHS",order_type:"dine_in",party_size:2},
           cart: getCart(),
           order: null,
           suggested_items: [],
@@ -152,7 +153,7 @@ try {
   await page.screenshot({ path: "test-results/widget-desktop.png" });
   await page.getByRole("textbox", { name: "Message" }).fill("Please review");
   await page.getByRole("button", { name: "Send message" }).click();
-  await page.getByText("Order review:", { exact: false }).waitFor();
+  await page.getByRole("article",{name:"Order review"}).waitFor();
   await page.getByRole("textbox", { name: "Message" }).fill("yes");
   await page.getByRole("button", { name: "Send message" }).click();
   await page.getByText("UTG-PECHS-000123", { exact: false }).waitFor();

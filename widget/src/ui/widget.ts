@@ -9,7 +9,7 @@ import type { WidgetConfig } from "../config";
 import { element, renderText } from "../render";
 import { SessionManager } from "../session";
 import { initialState, restoreOrder, type DisplayMessage } from "../state";
-import { cartPanel, dishCards, orderCard } from "./cards";
+import { cartPanel, dishCards, orderCard, reviewReceipt } from "./cards";
 
 const ICON = "🔥";
 export class Widget {
@@ -351,6 +351,7 @@ export class Widget {
       this.state.messages.push({
         role: "assistant",
         content: turn.reply,
+        receipt: turn.receipt,
         created_at: new Date().toISOString(),
         quickReplies: turn.quick_replies,
         dishes: turn.suggested_items,
@@ -596,7 +597,10 @@ export class Widget {
       hour: "2-digit",
       minute: "2-digit",
     });
-    content.append(bubble);
+    if (message.receipt) {
+      content.classList.add("receipt-content");
+      content.append(reviewReceipt(message.receipt, message.created_at));
+    } else content.append(bubble);
     if (message.dishes?.length)
       content.append(
         dishCards(

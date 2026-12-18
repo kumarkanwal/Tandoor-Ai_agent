@@ -5,6 +5,7 @@ import {
   type Dish,
   type Money,
   type Order,
+  type Receipt,
   type SessionState,
 } from "../api";
 import { element } from "../render";
@@ -213,5 +214,36 @@ export function orderCard(
   button.type = "button";
   button.addEventListener("click", () => track(order.order_number));
   card.append(button);
+  return card;
+}
+
+export function reviewReceipt(receipt: Receipt, createdAt: string): HTMLElement {
+  const card = element("article", "receipt");
+  card.setAttribute("aria-label", "Order review");
+  const { bill, lines, order_type: type, party_size: guests } = receipt;
+  const issued = new Date(createdAt).toLocaleString("en-GB", {
+    day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit",
+    timeZone: "Asia/Karachi",
+  });
+  const mode = type === "dine_in" ? "Dine-in" : type === "delivery" ? "Delivery" : "Takeaway";
+  card.append(
+    element("div", "receipt-brand", "Urban Tandoor & Grill"),
+    element("strong", "receipt-title", "Order review"),
+    element("div", "receipt-meta", [receipt.branch, mode, guests ? guests + (guests === 1 ? " guest" : " guests") : ""].filter(Boolean).join(" · ")),
+    element("div", "receipt-time", issued + " PKT"),
+  );
+  const items = element("div", "receipt-items");
+  for (const line of lines) {
+    const row = billRow(line.name, line.line_total, "receipt-row");
+    row.append(element("small", "", line.quantity + " × " + money(line.unit_price)));
+    items.append(row);
+  }
+  const rate = Number((Number(bill.gst_rate) * 100).toFixed(2));
+  card.append(items, billRow("Subtotal",bill.subtotal,"receipt-row"),
+    billRow("GST ("+rate+"%)",bill.gst_amount,"receipt-row"));
+  if (type === "delivery" || positive(bill.delivery_fee))
+    card.append(billRow("Delivery", bill.delivery_fee, "receipt-row"));
+  card.append(billRow("Total",bill.total,"receipt-row receipt-total"),
+    element("div", "receipt-payment", paymentLabel(type)));
   return card;
 }

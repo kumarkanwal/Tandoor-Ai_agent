@@ -69,6 +69,7 @@ class AgentResult:
     pending_order: dict | None = None
     order: dict | None = None
     review: dict | None = None
+    receipt: dict | None = None
     suggested_items: list[dict[str, Any]] = field(default_factory=list)
     quick_replies: list[dict[str, str] | str] = field(default_factory=list)
 

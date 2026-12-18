@@ -50,7 +50,15 @@ export interface SessionState {
   party_size: number | null;
   cart: Cart;
 }
+export interface Receipt {
+  branch: string | null;
+  order_type: string;
+  party_size: number | null;
+  lines: Pick<CartLine,"name"|"quantity"|"unit_price"|"line_total">[];
+  bill: Bill;
+}
 export interface Message {
+  receipt?: Receipt | null;
   role: "user" | "assistant";
   content: string;
   created_at: string;
@@ -61,6 +69,7 @@ export interface Greeting {
   quick_replies: QuickReply[];
 }
 export interface Turn {
+  receipt?: Receipt | null;
   reply: string;
   quick_replies: QuickReply[];
   stage: string;
