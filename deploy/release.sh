@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd /root/apps/tandoor
-compose=(docker compose -f deploy/docker-compose.prod.yml)
+compose=(docker compose --env-file .env -f deploy/docker-compose.prod.yml)
 old=$(docker inspect --format '{{.Image}}' tandoor-api 2>/dev/null || true)
 if [[ -n "$old" ]]; then docker tag "$old" tandoor-api:previous; fi
 rollback() {
@@ -16,7 +16,7 @@ rollback() {
 "${compose[@]}" up -d --build || rollback
 deadline=$((SECONDS+60))
 while (( SECONDS < deadline )); do
-  if curl -fsS --max-time 4 "https://tandoor.kanwalkumar.com/${TANDOOR_PROBE:-health}" | grep -q '"status":"healthy"'; then
+  if curl -fsS --max-time 4 "https://tandoor.kanwalkumar.com/${TANDOOR_PROBE:-health/db}" | grep -q '"status":"healthy"'; then
     docker image prune -f --filter label=com.kanwalkumar.project=tandoor
     exit 0
   fi

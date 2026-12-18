@@ -169,3 +169,23 @@ async def test_existing_health_endpoint_remains_independent() -> None:
 
 def test_database_health_router_is_registered() -> None:
     assert any(route.path == "/health/db" for route in health.router.routes)
+
+
+@pytest.mark.parametrize(
+    ("host", "sslmode", "expected"),
+    [
+        ("tandoor-postgres", "disable", False),
+        ("tandoor-postgres", "require", "require"),
+        ("external.example", "disable", "require"),
+    ],
+)
+def test_internal_postgres_transport(monkeypatch, host, sslmode, expected):
+    monkeypatch.setenv("DATABASE_URL", f"postgresql://{host}/tandoor?sslmode={sslmode}")
+    create_engine = Mock(return_value=Mock())
+    monkeypatch.setattr(database_engine, "create_async_engine", create_engine)
+    clear_settings_cache()
+    try:
+        database_engine.get_engine()
+        assert create_engine.call_args.kwargs["connect_args"]["ssl"] == expected
+    finally:
+        clear_settings_cache()

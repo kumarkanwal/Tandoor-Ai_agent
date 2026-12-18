@@ -2,11 +2,34 @@ name: tandoor
 x-app: &app
   image: tandoor-api:latest
   env_file: ../.env
-  networks: [proxy]
+  environment:
+    POSTGRES_PASSWORD: ""
+    TANDOOR_PASSWORD: ""
+  networks: [proxy, tandoor-internal]
 services:
+  tandoor-postgres:
+    image: pgvector/pgvector:pg16
+    container_name: tandoor-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: tandoor
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set the database administrator password}
+      TANDOOR_PASSWORD: ${TANDOOR_PASSWORD:?Set the application password}
+    networks: [tandoor-internal]
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./init-postgres.sh:/docker-entrypoint-initdb.d/10-tandoor.sh:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "tandoor", "-d", "tandoor"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
   tandoor-migrate:
     <<: *app
     container_name: tandoor-migrate
+    depends_on:
+      tandoor-postgres:
+        condition: service_healthy
     command: ["alembic", "upgrade", "head"]
     healthcheck:
       disable: true
@@ -20,14 +43,20 @@ services:
       tandoor-migrate:
         condition: service_completed_successfully
     networks:
+      tandoor-internal: {}
       proxy:
         aliases: [tandoor-api]
     volumes:
       - menu-images:/app/static/menu
       - ../data/menu_images:/app/data/menu_images:ro
 networks:
+  tandoor-internal:
+    name: tandoor-internal
+    internal: true
   proxy:
     external: true
 volumes:
+  postgres-data:
+    name: tandoor-postgres-data
   menu-images:
     name: tandoor-menu-images

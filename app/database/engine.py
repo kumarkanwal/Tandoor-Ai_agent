@@ -33,15 +33,18 @@ def get_engine() -> AsyncEngine:
         )
 
     query = dict(url.query)
-    query.pop("sslmode", None)
+    sslmode = query.pop("sslmode", None)
     query.pop("channel_binding", None)
     query.pop("ssl", None)
     url = url.set(query=query)
 
     connect_args = {
         "ssl": False
-        if url.host in {"localhost", "127.0.0.1", "::1"}
-        and url.query.get("ci_local") == "1"
+        if (
+            url.host in {"localhost", "127.0.0.1", "::1"}
+            and url.query.get("ci_local") == "1"
+        )
+        or (url.host == "tandoor-postgres" and sslmode == "disable")
         else "require"
     }
     url = url.difference_update_query(["ci_local"])
