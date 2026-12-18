@@ -36,6 +36,7 @@ EXPECTED_TABLES = {
     "ingredient",
     "menu_availability",
     "menu_item",
+    "menu_alias",
     "menu_pairing",
     "recipe_item",
     "restaurant_document",

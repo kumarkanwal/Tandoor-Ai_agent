@@ -15,7 +15,7 @@ COPY alembic.ini ./
 COPY alembic alembic
 COPY app app
 COPY scripts scripts
-COPY data/*.docx data/
+COPY data/*.docx data/Urban_Tandoor_Complete_Menu_Catalog.xlsx data/
 COPY widget/demo widget/demo
 COPY --from=widget /widget/dist widget/dist
 LABEL com.kanwalkumar.project=tandoor

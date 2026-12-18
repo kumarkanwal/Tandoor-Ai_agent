@@ -30,6 +30,7 @@ class ToolContext:
     explicit_confirmation: bool = False
     confirmed_version: int | None = None
     confirmed_fingerprint: str | None = None
+    clarify_only: bool = False
 
 
 def available(query, branch_id):
@@ -188,11 +189,15 @@ async def check_serving(
     people = party_size or ctx.session.party_size
     if not people or people < 1 or quantity < 1:
         raise cart.CartError("Please provide the party size and a positive quantity.")
+    return serving(selected.serves_persons, quantity, people)
+
+
+def serving(portion, quantity, people):
     return {
-        "serves": selected.serves_persons * quantity,
+        "serves": portion * quantity,
         "party_size": people,
-        "enough": selected.serves_persons * quantity >= people,
-        "suggested_quantity": ceil(people / selected.serves_persons),
+        "enough": portion * quantity >= people,
+        "suggested_quantity": ceil(people / portion),
     }
 
 

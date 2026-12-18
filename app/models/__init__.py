@@ -5,6 +5,7 @@ from app.models.chat_session import ChatMessage, ChatSession, ChatTurn
 from app.models.customer_workflow import Complaint, CustomerOrder, CustomerOrderItem
 from app.models.import_batch import ImportBatch
 from app.models.ingredient import Ingredient
+from app.models.menu_alias import MenuAlias
 from app.models.menu_availability import MenuAvailability
 from app.models.menu_item import MenuItem
 from app.models.menu_pairing import MenuPairing
@@ -34,6 +35,7 @@ __all__ = [
     "CustomerOrderItem",
     "ImportBatch",
     "Ingredient",
+    "MenuAlias",
     "MenuAvailability",
     "MenuItem",
     "MenuPairing",

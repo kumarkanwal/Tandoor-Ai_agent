@@ -75,11 +75,11 @@ async def browse(db, session, action: str, language: str) -> AgentResult | None:
             }[action]()
 
         items = sorted(filter(matches, items), key=lambda item: item.menu_code)[
-            : (118 if action == "browse_menu" else 6)
+            : (None if action in ("browse_menu", "browse_rice") else 6)
         ]
         reply = (
             (
-                "Yeh options dekhein:"
+                "Yeh options dekhein 👇"
                 if language == "roman_ur"
                 else "Here are some options:"
             )
@@ -118,13 +118,17 @@ async def browse(db, session, action: str, language: str) -> AgentResult | None:
         (
             await db.scalars(
                 stmt.order_by(MenuItem.menu_code).limit(
-                    118 if action == "browse_menu" else 6
+                    None if action in ("browse_menu", "browse_rice") else 6
                 )
             )
         ).all()
     )
     reply = (
-        ("Yeh options dekhein:" if language == "roman_ur" else "Here are some options:")
+        (
+            "Yeh options dekhein 👇"
+            if language == "roman_ur"
+            else "Here are some options:"
+        )
         if items
         else (
             "Filhal koi option available nahi hai."

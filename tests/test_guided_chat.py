@@ -202,7 +202,7 @@ async def test_chip_checkout_never_needs_agent(monkeypatch):
         if action is None:
             assert result.receipt["bill"]["total"] == 230
             assert "confirmation_token" not in result.receipt
-            assert "Karahi" in result.reply and "\nTotal: PKR 230" in result.reply
+            assert "Karahi" in result.reply and "\nTotal: Rs 230" in result.reply
         chips = result.quick_replies
         assert chips and result.reply
     assert [item["name"] for item in cart["lines"]] == ["Karahi", "Naan"]

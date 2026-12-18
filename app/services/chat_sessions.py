@@ -232,19 +232,44 @@ async def send_message(
         for kind in ("pairing", "starter", "drink"):
             offered.setdefault(kind, False)
         session.suggestions_offered = offered
-    language = (session.language or "roman_ur") if action else detect_language(text)
+    language = session.language or "roman_ur"
+    if not action:
+        if re.search(r"\b(english|in english)\b", text, re.IGNORECASE):
+            language = "en"
+        elif detect_language(text) == "roman_ur" or re.search(
+            r"\b(alag|kar do|bas|chahiya|nahi|bhi|sth|haan|kareng[eay])\b",
+            text,
+            re.IGNORECASE,
+        ):
+            language = "roman_ur"
+        elif not session.language and len(text.split()) > 1:
+            language = "en"
+    session.language = language
+    pending = not action and bool(
+        session.suggestions_offered.get("awaiting")
+        or session.suggestions_offered.get("active")
+    )
+    if (
+        initial_cart is None
+        and not action
+        and (
+            guided_chat.cart_edits.parse(text)
+            or text.lower().startswith(("share", "alag"))
+        )
+    ):
+        initial_cart = await view_cart(db, session, get_settings())
     settings = get_settings()
     context = ToolContext(session, db, settings)
     try:
-        result = await guided_chat.handle(context, text, action)
+        result = await guided_chat.handle(context, text, action, initial_cart)
     except CartError as error:
         result = AgentResult(str(error))
     advance = result is not None
     selected_action = None
     is_browse = False
-    if not action and result is None:
+    if not action and result is None and not pending and language == "en":
         result = faq(text)
-    if result is None:
+    if result is None and not pending:
         selected_action = action or route_message(text)
         if (
             not selected_action
@@ -310,6 +335,7 @@ async def send_message(
                 explicit_confirmation,
                 session.review_version,
                 session.review_fingerprint,
+                clarify_only=pending,
             ),
         )
         if session.pending_items and any(
@@ -369,7 +395,7 @@ async def send_message(
             }
             for code in codes
             if (item := items.get(code)) is not None
-        ][: (118 if selected_action == "browse_menu" else 6)]
+        ][: (None if selected_action in ("browse_menu", "browse_rice") else 6)]
     if result.review and "confirmation_token" in result.review:
         review_cart = result.review["cart"]
         bill = review_cart["bill"]
@@ -394,27 +420,36 @@ async def send_message(
                 "bill": bill,
             }
         )
+        english = language == "en"
+        money = guided_chat.money
         result.reply = "\n".join(
-            [
-                "Order review",
-                *(
-                    f"{line['quantity']} × {line['name']} @ PKR {line['unit_price']} = PKR {line['line_total']}"
-                    for line in review_cart["lines"]
-                ),
-                f"Subtotal: PKR {bill['subtotal']}",
-                f"GST: PKR {bill['gst_amount']}",
-                f"Delivery: PKR {bill['delivery_fee']}",
-                f"Total: PKR {bill['total']}",
-                "Please confirm your order or make changes.",
-            ]
+            filter(
+                None,
+                [
+                    result.reply if result.reply.startswith("✅") else "",
+                    "Order review" if english else "Apna order dekh lein",
+                    *(
+                        f"{l['quantity']} × {l['name']} @ {money(l['unit_price'])} = {money(l['line_total'])}"
+                        for l in review_cart["lines"]
+                    ),
+                    f"Subtotal: {money(bill['subtotal'])}",
+                    f"GST: {money(bill['gst_amount'])}",
+                    f"Delivery: {money(bill['delivery_fee'])}",
+                    f"Total: {money(bill['total'])}",
+                    "Please confirm your order or make changes."
+                    if english
+                    else "Order confirm karein ya tabdeeli bata dein.",
+                ],
+            )
         )
     elif result.order:
-        payment = (
-            "pay cash on delivery"
-            if result.order.get("payment_method") == "cash_on_delivery"
-            else "pay at the counter"
-        )
-        result.reply = f"Your order {result.order['order_number']} is placed. Total: PKR {result.order['total']}. Please {payment}."
+        cod = result.order.get("payment_method") == "cash_on_delivery"
+        number = result.order["order_number"]
+        total = guided_chat.money(result.order["total"])
+        if language == "en":
+            result.reply = f"Your order {number} is placed. Total: {total}. Please {'pay cash on delivery' if cod else 'pay at the counter'}."
+        else:
+            result.reply = f"Aap ka order {number} ho gaya. Total: {total}. {'Delivery par cash' if cod else 'Counter par'} ada karein."
     if token:
         result.reply = result.reply.replace(token, "[hidden]")
     result.reply = re.sub(
@@ -433,9 +468,26 @@ async def send_message(
         result.reply = needed.reply
         result.quick_replies = needed.quick_replies
     result.reply = mask_phone_in_text(result.reply) or "How can I help?"
-    if language == "en" and advance:
+    if language == "en":
         result.reply = guided_chat.english_reply(result.reply)
+    elif advance or not result.tools_used:
+        result.reply = guided_chat.roman_reply(result.reply)
+    result.reply = re.sub(
+        r"\b(?:PKR|Rs\.?)\s*(\d+(?:,\d{3})*(?:\.\d+)?)",
+        lambda m: guided_chat.money(m[1].replace(",", "")),
+        result.reply,
+    )
+    result.quick_replies = guided_chat.localize_chips(result.quick_replies, language)
 
+    session.suggestions_offered = {
+        **session.suggestions_offered,
+        "awaiting": result.reply.endswith("?")
+        or bool(session.pending_items)
+        or (
+            session.suggestions_offered.get("contact_asked", False)
+            and not session.customer_id
+        ),
+    }
     records = [ChatMessage(session_id=session.id, role="user", content=text)]
     for call in result.tools_used:
         try:

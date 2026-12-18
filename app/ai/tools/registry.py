@@ -291,6 +291,14 @@ async def run_session_tool(
         params = json.loads(arguments or "{}")
         from app.core.timing import measure
 
+        if ctx.clarify_only and name in {
+            "add_to_cart",
+            "update_cart_item",
+            "remove_from_cart",
+            "clear_cart",
+            "place_order",
+        }:
+            raise ValueError("Ask for an explicit cart instruction first.")
         with measure("tool"):
             async with ctx.db.begin_nested():
                 if name in SESSION_FUNCTIONS:

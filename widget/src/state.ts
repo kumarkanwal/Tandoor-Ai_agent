@@ -26,15 +26,15 @@ export function initialState(): WidgetState {
 /** Rebuild a card only from the backend's deterministic placed-order receipt. */
 export function restoreOrder(content: string): Order | undefined {
   const receipt = content.match(
-    /^Your order (UTG-[A-Z0-9-]+) is placed\. Total: PKR (\d+(?:\.\d{1,2})?)\. Please (pay cash on delivery|pay at the counter)\.$/,
-  );
+    /^Your order (UTG-[A-Z0-9-]+) is placed\. Total: (?:PKR|Rs) ([\d,]+(?:\.\d{1,2})?)\. Please (pay cash on delivery|pay at the counter)\.$/,
+  ) ?? content.match(/^Aap ka order (UTG-[A-Z0-9-]+) ho gaya\. Total: Rs ([\d,]+(?:\.\d{1,2})?)\. (Delivery par cash|Counter par) ada karein\.$/);
   if (!receipt) return undefined;
   return {
     order_number: receipt[1],
-    total: receipt[2],
+    total: receipt[2].replace(/,/g, ""),
     status: "placed",
     payment_method:
-      receipt[3] === "pay cash on delivery"
+      receipt[3] === "pay cash on delivery" || receipt[3] === "Delivery par cash"
         ? "cash_on_delivery"
         : "pay_at_counter",
   };

@@ -77,6 +77,7 @@ describe("cart and dish cards", () => {
       course: "side",
     };
     const node = dishCards("http://localhost:8000", [dish], vi.fn(), false);
+    expect(node.querySelector("img")!.alt).toBe("");
     node.querySelector("img")!.dispatchEvent(new Event("error"));
     expect(node.querySelector("img")).toBeNull();
     expect(node.textContent).toContain("🥗");

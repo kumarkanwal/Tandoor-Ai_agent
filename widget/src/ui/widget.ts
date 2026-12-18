@@ -598,6 +598,10 @@ export class Widget {
       minute: "2-digit",
     });
     if (message.receipt) {
+      if (message.content.startsWith("✅")) {
+        bubble.replaceChildren(renderText(message.content.split("\n")[0]));
+        content.append(bubble);
+      }
       content.classList.add("receipt-content");
       content.append(reviewReceipt(message.receipt, message.created_at));
     } else content.append(bubble);

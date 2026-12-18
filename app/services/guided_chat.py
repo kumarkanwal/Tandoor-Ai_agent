@@ -13,11 +13,12 @@ from app.ai.tools.session_tools import (
     get_pairings,
     normalize_branch_code,
     normalize_order_type,
+    serving,
     set_customer_details,
     set_order_details,
 )
 from app.models import Branch, CustomerOrder, MenuItem
-from app.services import menu_cache, orders
+from app.services import cart_edits, menu_cache, orders
 from app.services.cart import CartError, change_cart
 
 ORDER_CHIPS = [
@@ -42,12 +43,51 @@ def missing_details(session) -> AgentResult | None:
     return None
 
 
-async def handle(ctx: ToolContext, text: str, action: str | None) -> AgentResult | None:
+async def handle(
+    ctx: ToolContext, text: str, action: str | None, cart=None
+) -> AgentResult | None:
     session = ctx.session
     normalized = text.strip()
     flags = dict(session.suggestions_offered)
     active = flags.get("active")
     word = normalized.lower().strip(".!")
+    en = session.language == "en"
+    if (
+        not action
+        and re.search(r"\b(kon|kaun|who)\b.*\b(khata|khaye|eats|would)\b", word)
+        and "naan" in word
+    ):
+        session.suggestions_offered = {**flags, "active": None, "pairing": False}
+        reply = "Okay, no naan 👍" if en else "Theek hai, naan nahi 👍"
+        if active == "pairing" and flags.get("code") == "MENU045":
+            reply += (
+                " Would you like raita or salad with biryani?"
+                if en
+                else " Biryani ke saath raita ya salad lena pasand karenge?"
+            )
+            return AgentResult(
+                reply,
+                quick_replies=[
+                    chip("Raita", "add_item:SIDE-RAITA"),
+                    chip("Salad", "add_item:SIDE-SALAD"),
+                ],
+            )
+        return AgentResult(reply)
+    if (
+        not action
+        and active
+        and word in {"haan", "han", "yes", "yes please", "ji haan", "ji", "ok"}
+    ):
+        action = "accept_" + active
+    if (
+        not action
+        and active
+        and re.search(
+            r"\b(kon khata|kaun khata|no thanks|nahi chahiye|nahin chahiye|no way|who eats)\b",
+            word,
+        )
+    ):
+        action = "decline_suggestion:" + active
     if not action:
         if session.stage == "review" and word in {
             "yes",
@@ -81,6 +121,44 @@ async def handle(ctx: ToolContext, text: str, action: str | None) -> AgentResult
     ):
         normalized = action.split(":", 1)[1] + " branch"
         action = None
+    if not action and (
+        addition := re.fullmatch(r"(.+?) (?:bhi )?add (?:kar do|karo|kar dein)", word)
+    ):
+        normalized = "Add 1 " + addition[1]
+    if not action and flags.get("edit_request") and menu_cache.snapshot:
+        options = {
+            i.menu_code: i.name
+            for i in menu_cache.snapshot.items
+            if i.menu_code in flags.get("edit_options", [])
+        }
+        found = cart_edits.matches(word, options, menu_cache.snapshot.aliases)
+        if len(found) == 1:
+            action = "edit_item:" + found[0]
+    if not action and active and menu_cache.snapshot:
+        offered = [
+            i
+            for i in menu_cache.snapshot.for_branch(session.branch_id)
+            if i.name.casefold() == word and i.course in {"side", "starter", "drink"}
+        ]
+        if len(offered) == 1:
+            action = "add_item:" + offered[0].menu_code
+    request = None
+    if action and action.startswith("edit_item:") and flags.get("edit_request"):
+        code = action.split(":")[1]
+        if code in flags["edit_options"]:
+            request = list(flags["edit_request"])
+            request[3 if flags.get("replacing") else 1] = code
+    elif (
+        action
+        and action.startswith("edit_qty:")
+        and re.fullmatch(r"edit_qty:[\w-]+:\d+", action)
+    ):
+        _, code, qty = action.split(":")
+        request = ("set", code, int(qty), "")
+    elif not action and cart and not normalized.lower().startswith("add "):
+        request = cart_edits.parse(text)
+    if request:
+        return await cart_edits.edit(ctx, request, cart, change_cart)
     if action == "new_order":
         if session.stage == "ordered":
             for key in (
@@ -140,7 +218,11 @@ async def handle(ctx: ToolContext, text: str, action: str | None) -> AgentResult
             "drink": False,
             "done": True,
         }
-        return AgentResult("")
+        return AgentResult(
+            ("Okay 👍" if en else "Theek hai 👍")
+            if flags.get("contact_asked") and not session.customer_id
+            else ""
+        )
     if action and action.startswith("set_party_size:"):
         n = action.split(":")[1]
         if not n.isdecimal() or not 1 <= int(n) <= 100:
@@ -151,12 +233,53 @@ async def handle(ctx: ToolContext, text: str, action: str | None) -> AgentResult
         return AgentResult("")
     if action in ("share_mode:share", "share_mode:separate"):
         session.suggestions_offered = {**flags, "share": action.endswith(":share")}
+        mains = [l for l in (cart or {}).get("lines", []) if l.get("course") == "main"]
+        if action.endswith("separate"):
+            return AgentResult(
+                "What would the others like?"
+                if en
+                else "Baqi log kya lena pasand karenge?",
+                quick_replies=CHIPS + [DONE],
+                suggested_items=[{"code": "MENU079"}]
+                if any("biryani" in l["name"].lower() for l in mains)
+                else [],
+            )
+        if mains and session.party_size:
+            line = mains[0]
+            n = serving(
+                line.get("serves_persons") or 1, line["quantity"], session.party_size
+            )["suggested_quantity"]
+            if line["quantity"] < n <= 20:
+                session.suggestions_offered = {
+                    **session.suggestions_offered,
+                    "active": "serving",
+                    "code": line["menu_code"],
+                    "qty": n,
+                    "version": session.cart_version,
+                }
+                return AgentResult(
+                    f"For {session.party_size} guests, change {line['name']} to {n} plates?"
+                    if en
+                    else f"{session.party_size} logon ke liye {line['name']} ki {n} plates behtar hongi, {n} kar doon?",
+                    quick_replies=[
+                        chip("Yes" if en else "Haan", "accept_serving"),
+                        chip("No" if en else "Nahi", "decline_suggestion:serving"),
+                    ],
+                )
         return AgentResult("")
     if active and action in ("accept_" + active, "decline_suggestion:" + active):
         accept = action.startswith("accept")
         session.suggestions_offered = {**flags, active: accept, "active": None}
         if not accept:
             return AgentResult("")
+        if active == "serving":
+            if flags["version"] != session.cart_version:
+                return AgentResult(
+                    "Your cart changed." if en else "Cart badal gaya hai."
+                )
+            return await cart_edits.edit(
+                ctx, ("set", flags["code"], flags["qty"], ""), cart, change_cart
+            )
         action = "add_item:" + flags["code"]
     if action and action.startswith(("accept_", "decline_suggestion:")):
         return AgentResult("Please choose a current suggestion.")
@@ -343,11 +466,16 @@ async def guide(ctx, result, cart, advance):
     if result.review and "confirmation_token" in result.review:
         result.quick_replies = REVIEW
         return
+    if advance and result.quick_replies:
+        return
     if result.quick_replies in (BRANCH_CHIPS, ORDER_CHIPS, PARTY, CHIPS + [DONE]):
         return
     if (session.pending_items or lines) and (missing := missing_details(session)):
         ask(missing.reply, missing.quick_replies)
         return
+    if result.reply.startswith("✅"):
+        count = sum(l["quantity"] for l in lines)
+        result.reply += f" Cart: {count} item{'s' if count != 1 else ''} · {money(cart['bill']['subtotal'])}"
     if not lines:
         result.quick_replies = result.quick_replies or CHIPS
         result.reply = result.reply or "Kya order karenge?"
@@ -355,9 +483,10 @@ async def guide(ctx, result, cart, advance):
     if session.stage == "review" and session.review_version == session.cart_version:
         result.quick_replies = REVIEW
         return
-    if result.reply.startswith("✅"):
-        count = sum(line["quantity"] for line in lines)
-        result.reply += f" Cart: {count} item{'s' if count != 1 else ''} · Rs {cart['bill']['total']}"
+    if session.stage == "review" and session.customer_id:
+        result.review = await orders.review_order(ctx.db, session, ctx.settings)
+        result.quick_replies = REVIEW
+        return
     dine = session.order_type == "dine_in"
     if dine and not session.party_size:
         ask("Aap kitne log hain?", PARTY)
@@ -377,18 +506,28 @@ async def guide(ctx, result, cart, advance):
             ],
         )
         return
-    if not advance and not flags.get("active"):
+    if not advance and (not flags.get("active") or flags.get("active") == "serving"):
         result.quick_replies = result.quick_replies or CHECKOUT
         return
     codes = {line.get("menu_code") for line in lines}
     for kind in ("pairing", "starter", "drink"):
-        if kind in flags or (kind == "starter" and not dine):
+        if (
+            kind in flags
+            or (kind == "starter" and not dine)
+            or (flags.get("active") and flags["active"] != kind)
+        ):
             continue
         if kind == "pairing":
             if not mains:
                 continue
             choices = await get_pairings(ctx, mains[0]["menu_code"])
-            choices.sort(key=lambda i: i["course"] not in ("side", "bread"))
+            rice = re.search("biryani|rice|pulao", mains[0]["name"], re.IGNORECASE)
+            choices = [
+                i
+                for i in choices
+                if i["course"] != "dessert" and not (rice and i["course"] == "bread")
+            ]
+            choices.sort(key=lambda i: i["course"] == "drink")
         else:
             items = (
                 menu_cache.snapshot.for_branch(session.branch_id)
@@ -412,6 +551,8 @@ async def guide(ctx, result, cart, advance):
         choices = [
             i for i in choices if i["code"] not in codes and i["price_pkr"] is not None
         ]
+        if kind == "starter" and any(l.get("course") == "starter" for l in lines):
+            continue
         if not choices or (
             kind == "drink" and any(l.get("course") == "drink" for l in lines)
         ):
@@ -421,8 +562,26 @@ async def guide(ctx, result, cart, advance):
         chips = [chip("✅ Haan, add karo", "accept_" + kind)]
         if kind == "pairing":
             question = f"Hamare customers {mains[0]['name']} ke saath {item['name']} bohat enjoy karte hain. Add kar doon?"
+            if len(choices) > 1 and {i["name"].lower() for i in choices[:2]} == {
+                "raita",
+                "salad",
+            }:
+                question = (
+                    "Would you like raita or salad?"
+                    if session.language == "en"
+                    else "Saath raita ya salad lena pasand karenge?"
+                )
+                chips = [chip(i["name"], "add_item:" + i["code"]) for i in choices[:2]]
         elif kind == "starter":
             question = f"Khane se pehle kuch try karenge? Hamare {item['name']} famous hain, {item['prep_time_minutes']} minute mein table par."
+            if item["code"] == "MENU007" and any(
+                i["code"] == "MENU008" for i in choices
+            ):
+                question = "Khane se pehle kuch try karenge? Hamare Chicken Tikka aur Malai Boti famous hain, 25 minute mein table par."
+                chips = [
+                    chip("Chicken Tikka", "accept_starter"),
+                    chip("Malai Boti", "add_item:MENU008"),
+                ]
         else:
             question = "Pani ya koi drink?"
             chips = [
@@ -431,16 +590,39 @@ async def guide(ctx, result, cart, advance):
             ]
         chips.append(chip("🙌 Nahi, shukriya", "decline_suggestion:" + kind))
         if advance:
-            result.suggested_items = choices[:4] if kind == "drink" else [item]
+            result.suggested_items = (
+                choices[:4]
+                if kind == "drink"
+                else choices[:2]
+                if len(chips) == 3
+                else [item]
+            )
         ask(question, chips)
         return
     if not session.customer_id:
-        question = "Order ke liye naam aur number bata dein."
+        if flags.get("contact_asked") and result.reply.endswith("👍"):
+            result.quick_replies = [CHECKOUT[1]]
+            return
+        session.suggestions_offered = {**flags, "contact_asked": True}
+        question = "Order ke liye apna naam aur number bata dein."
         if session.draft_name:
             question = "Phone number bata dein."
         elif session.draft_phone:
             question = "Naam bata dein."
-        ask(question, CHECKOUT)
+        checkout = CHECKOUT
+        if (
+            mains
+            and not flags.get("done")
+            and not any(l.get("course") == "dessert" for l in lines)
+        ):
+            checkout = [
+                *CHECKOUT,
+                chip(
+                    "Desserts" if session.language == "en" else "Meetha dikhao",
+                    "browse_desserts",
+                ),
+            ]
+        ask(question, checkout)
     elif session.order_type == "delivery" and not (
         session.delivery_address and session.landmark
     ):
@@ -459,12 +641,16 @@ async def guide(ctx, result, cart, advance):
 def english_reply(reply):
     # Keep dish names, branch names and server-calculated totals intact.
     phrases = {
+        "Kya order karenge?": "What would you like to order?",
+        "Aap kya order karna chahenge?": "What would you like to order?",
+        "Yeh options dekhein 👇": "Here are some options:",
+        "Theek hai 👍": "Okay 👍",
         "Zaroor! Pehle bata dein, dine-in, takeaway ya delivery?": "Of course! Dine-in, takeaway or delivery?",
         "Kaunsi branch?": "Which branch?",
         "Aap kitne log hain?": "How many guests?",
         "Aap sab ek hi dish share karenge ya har koi kuch alag lega?": "Will you share or order separately?",
         "Pani ya koi drink?": "Water or another drink?",
-        "Order ke liye naam aur number bata dein.": "What name and phone number should I use?",
+        "Order ke liye apna naam aur number bata dein.": "What name and phone number should I use?",
         "Naam bata dein.": "What name should I use?",
         "Phone number bata dein.": "What phone number should I use?",
         "Delivery address aur koi landmark? Comma se alag likhein.": "What is the delivery address and a nearby landmark? Separate them with a comma.",
@@ -484,8 +670,76 @@ def english_reply(reply):
         r"Guests enjoy \2 with \1. Would you like to add it?",
         reply,
     )
+    reply = re.sub(
+        r"Hamari (.+?) mein branch nahi hai. Hamari branches PECHS aur Gulshan-e-Iqbal hain.",
+        r"We have no branch in \1. Please choose PECHS or Gulshan-e-Iqbal.",
+        reply,
+    )
     return re.sub(
         r"Khane se pehle kuch try karenge\? Hamare (.*?) famous hain, (\d+) minute mein table par.",
         r"Would you like \1 as a starter? It takes \2 minutes.",
         reply,
     )
+
+
+def money(amount):
+    from decimal import Decimal
+
+    value = Decimal(str(amount))
+    return f"Rs {value:,.0f}" if value == int(value) else f"Rs {value:,.2f}"
+
+
+def roman_reply(reply):
+    phrases = {
+        "No order yet.": "Abhi koi order nahi hai.",
+        "Please review your current cart first.": "Pehle apna cart dekh lein.",
+        "Please choose a current suggestion.": "Abhi diye gaye options mein se chunein.",
+        "Please choose an available branch.": "Kaunsi branch?",
+        "Please choose a branch.": "Kaunsi branch?",
+        "Please choose a quantity from 1 to 20.": "1 se 20 tak quantity bata dein.",
+        "Your cart is empty.": "Aap ka cart khaali hai.",
+        "How can I help?": "Kya madad kar sakta hoon?",
+        "Please enter a valid phone number, for example 03XX-XXXXXXX.": "Sahi phone number bata dein, jaise 03XX-XXXXXXX.",
+        "Please choose a branch first.": "Pehle branch bata dein.",
+        "Please choose an order type first.": "Dine-in, takeaway ya delivery?",
+        "That item is not in the cart.": "Yeh item cart mein nahi hai.",
+        "Please choose:": "Kaunsa item chahiye?",
+        "No matching available item found.": "Yeh item available nahi hai.",
+        "The maximum is 20 per item; for larger orders ask staff.": "Ek item 20 tak le sakte hain. Zyada ke liye staff se rabta karein.",
+        "Please provide a name of up to 120 characters.": "Naam 120 huroof tak likhein.",
+        "The cart changed; please review the order again.": "Cart badal gaya hai, order dobara dekh lein.",
+        "Please review your branch and contact details again.": "Branch aur apni details dobara dekh lein.",
+        "The order details changed; please review again.": "Order badal gaya hai, dobara dekh lein.",
+        "Order review is unavailable; please review again.": "Order dobara dekh lein.",
+        "Please keep details within 500 characters.": "Details 500 huroof tak likhein.",
+    }
+    reply = phrases.get(reply, reply)
+    reply = re.sub(r"^You selected:? (.+)\.$", r"Aap ne \1 select kiya.", reply)
+    return re.sub(
+        r"^Delivery needs (.+?) more in food items\.",
+        r"Delivery ke liye \1 ka aur khana add karein.",
+        reply,
+    )
+
+
+def localize_chips(chips, language):
+    english = {
+        "✅ Bas itna hi": "✅ Done",
+        "➕ Aur kuch add karna hai": "➕ Add more",
+        "✏️ Kuch change karna hai": "✏️ Make changes",
+        "🍽️ Share karenge": "🍽️ Share",
+        "🍴 Alag alag": "🍴 Separate",
+        "✅ Haan, add karo": "✅ Yes, add it",
+        "🙌 Nahi, shukriya": "🙌 No, thanks",
+        "🥤 Drinks dikhao": "🥤 Show drinks",
+    }
+    roman = {
+        "🌶️ Something spicy": "🌶️ Kuch teekha",
+        "📋 Full menu": "📋 Poora menu",
+        "⭐ Famous dishes": "⭐ Mashhoor dishes",
+    }
+    labels = english if language == "en" else roman
+    return [
+        {**c, "label": labels.get(c["label"], c["label"])} if isinstance(c, dict) else c
+        for c in chips
+    ]

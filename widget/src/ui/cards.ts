@@ -42,9 +42,9 @@ export function photo(
   else {
     const image = document.createElement("img");
     image.loading = "lazy";
-    image.alt = name;
-    image.src = src;
+    image.alt = "";
     image.addEventListener("error", fallback, { once: true });
+    image.src = src;
     tile.append(image);
   }
   return tile;
@@ -117,7 +117,7 @@ export function cartPanel(
     element(
       "span",
       "",
-      `🛒  ${count} ${count === 1 ? "item" : "items"} · ${money(cart.bill.total)}`,
+      `🛒  ${count} ${count === 1 ? "item" : "items"} · ${money(cart.bill.subtotal)}`,
     ),
     element("span", "chevron", expanded ? "⌃" : "⌄"),
   );
