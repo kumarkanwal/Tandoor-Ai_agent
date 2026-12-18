@@ -8,12 +8,14 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
 
 from app.api.routes.health import router as health_router
 from app.api.v1.router import router as api_v1_router
 from app.core.config import get_settings
-from app.database.engine import dispose_engine
+from app.database.engine import dispose_engine, get_engine
 from app.database.session import get_session_factory
+from app.services import menu_cache
 from app.services.chat_sessions import cleanup_expired
 
 logger = logging.getLogger(__name__)
@@ -29,15 +31,35 @@ async def cleanup_loop() -> None:
             logger.warning("Session cleanup failed: %s", type(exc).__name__)
 
 
+async def refresh_menu_loop() -> None:
+    while True:
+        await asyncio.sleep(60)
+        try:
+            await menu_cache.refresh()
+        except Exception as exc:  # noqa: BLE001
+            menu_cache.invalidate()
+            logger.warning("Menu refresh failed: %s", type(exc).__name__)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     task = asyncio.create_task(cleanup_loop())
     try:
+        async with get_engine().connect() as connection:
+            await connection.execute(text("SELECT 1"))
+        await menu_cache.refresh()
+    except Exception as exc:  # noqa: BLE001 - retain SQL fallback if startup fails
+        logger.warning("Menu warmup failed: %s", type(exc).__name__)
+    refresh_task = asyncio.create_task(refresh_menu_loop())
+    try:
         yield
     finally:
         task.cancel()
+        refresh_task.cancel()
         with suppress(asyncio.CancelledError):
             await task
+        with suppress(asyncio.CancelledError):
+            await refresh_task
         await dispose_engine()
 
 
@@ -71,6 +93,12 @@ app.mount(
 @app.middleware("http")
 async def cache_widget_assets(request, call_next):
     response = await call_next(request)
+    if request.method in {"POST", "PATCH", "PUT", "DELETE"} and response.status_code < 400 and any(path in request.url.path for path in ("/menu-items", "/menu-availability", "/pairings")):
+        menu_cache.invalidate()
+        try:
+            await menu_cache.refresh()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Menu refresh failed: %s", type(exc).__name__)
     if request.url.path.startswith("/static/menu/") and response.status_code == 200:
         response.headers["Cache-Control"] = "public, max-age=86400"
     return response

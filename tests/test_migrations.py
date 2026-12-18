@@ -66,6 +66,7 @@ def test_all_model_tables_are_available_to_alembic() -> None:
         "menu_pairing",
         "chat_session",
         "chat_message",
+        "chat_turn",
         "cart_item",
         "customer",
         "order_item",

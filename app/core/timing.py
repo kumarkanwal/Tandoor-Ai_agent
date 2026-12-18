@@ -13,6 +13,7 @@ class Timing:
     embedding_ms: list[float] = field(default_factory=list)
     tool_ms: list[float] = field(default_factory=list)
     db_ms: list[float] = field(default_factory=list)
+    connection_acquire_ms: float | None = None
 
 
 current_timing: ContextVar[Timing | None] = ContextVar("chat_timing", default=None)

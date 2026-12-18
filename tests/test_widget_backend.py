@@ -225,14 +225,6 @@ async def test_agent_collects_and_deduplicates_suggested_tool_items(
     responses = iter(
         [
             {
-                "id": "a",
-                "finish_reason": "COMPLETE",
-                "message": {
-                    "role": "assistant",
-                    "content": [{"type": "text", "text": "[]"}],
-                },
-            },
-            {
                 "id": "b",
                 "finish_reason": "TOOL_CALL",
                 "message": {
@@ -268,7 +260,7 @@ async def test_agent_collects_and_deduplicates_suggested_tool_items(
     )
     monkeypatch.setattr(agent, "get_cohere_client", lambda: client)
     monkeypatch.setattr(
-        agent, "get_settings", lambda: SimpleNamespace(llm_model="test")
+        agent, "get_settings", lambda: SimpleNamespace(llm_model="test", session_llm_model="test")
     )
     monkeypatch.setattr(
         agent,

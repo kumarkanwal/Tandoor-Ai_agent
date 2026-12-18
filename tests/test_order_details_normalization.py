@@ -140,14 +140,6 @@ async def test_agent_saves_roman_urdu_order_details(monkeypatch) -> None:
     responses = iter(
         [
             {
-                "id": "classify",
-                "finish_reason": "COMPLETE",
-                "message": {
-                    "role": "assistant",
-                    "content": [{"type": "text", "text": '["order_taking"]'}],
-                },
-            },
-            {
                 "id": "tool",
                 "finish_reason": "TOOL_CALL",
                 "message": {
@@ -198,7 +190,7 @@ async def test_agent_saves_roman_urdu_order_details(monkeypatch) -> None:
     )
     monkeypatch.setattr(agent, "get_cohere_client", lambda: client)
     monkeypatch.setattr(
-        agent, "get_settings", lambda: SimpleNamespace(llm_model="test")
+        agent, "get_settings", lambda: SimpleNamespace(llm_model="test", session_llm_model="test")
     )
     monkeypatch.setattr(chat_sessions, "history", AsyncMock(return_value=[]))
     monkeypatch.setattr(

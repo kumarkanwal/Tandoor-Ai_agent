@@ -25,6 +25,7 @@ EXPECTED_TABLES = {
     "branch_stock",
     "chat_session",
     "chat_message",
+    "chat_turn",
     "cart_item",
     "customer",
     "order_item",

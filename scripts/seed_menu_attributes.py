@@ -91,9 +91,9 @@ def defaults(item: MenuItem) -> dict:
         0
         if course in {"drink", "dessert", "bread"}
         else 3
-        if any(word in text for word in ("achari", "bihari", "kung pao"))
+        if any(word in text for word in ("achari", "bihari", "kung pao", "chilli", "jalfrezi"))
         else 1
-        if any(word in text for word in ("malai", "white karahi", "raita", "salad"))
+        if any(word in text for word in ("malai", "reshmi", "white karahi", "raita", "salad"))
         else 2
     )
     return {

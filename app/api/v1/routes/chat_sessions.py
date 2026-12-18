@@ -23,10 +23,16 @@ from app.services.orders import mask_phone_in_text
 router = APIRouter(prefix="/chat/sessions", tags=["chat sessions"])
 Database = Annotated[AsyncSession, Depends(get_session)]
 logger = logging.getLogger(__name__)
+logger.setLevel(logging.INFO)
+if not logger.handlers:
+    logger.addHandler(logging.StreamHandler())
+logger.propagate = False
 
 
 class MessageIn(BaseModel):
     message: str = Field(min_length=1, max_length=1000, pattern=r"\S")
+    action: str | None = Field(default=None, max_length=128)
+    client_message_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 class CartAdd(BaseModel):
@@ -155,8 +161,16 @@ async def message(session_id: UUID, request: MessageIn, db: Database):
     timing = Timing()
     timing_token = current_timing.set(timing)
     try:
+        acquire_started = time.perf_counter()
+        await db.connection()
+        timing.connection_acquire_ms = round((time.perf_counter() - acquire_started) * 1000, 1)
         session = await load(db, session_id)
-        result, cart = await service.send_message(db, session, request.message)
+        options = {}
+        if request.action:
+            options["action"] = request.action
+        if request.client_message_id:
+            options["client_message_id"] = request.client_message_id
+        result, cart = await service.send_message(db, session, request.message, **options)
     except HTTPException:
         raise
     except Exception as exc:
@@ -173,6 +187,8 @@ async def message(session_id: UUID, request: MessageIn, db: Database):
                     "embedding_ms": timing.embedding_ms,
                     "tool_ms": timing.tool_ms,
                     "db_ms": timing.db_ms,
+                    "db_query_count": len(timing.db_ms),
+                    "connection_acquire_ms": timing.connection_acquire_ms,
                 }
             )
         )
@@ -193,12 +209,14 @@ async def message(session_id: UUID, request: MessageIn, db: Database):
                 "embedding_ms": timing.embedding_ms,
                 "tool_ms": timing.tool_ms,
                 "db_ms": timing.db_ms,
+                "db_query_count": len(timing.db_ms),
+                "connection_acquire_ms": timing.connection_acquire_ms,
             }
         )
     )
     return {
         "reply": result.reply,
-        "quick_replies": [],
+        "quick_replies": getattr(result, "quick_replies", []),
         "stage": session.stage,
         "cart": cart,
         "order": result.order,

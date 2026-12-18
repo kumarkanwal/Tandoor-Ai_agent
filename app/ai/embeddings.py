@@ -1,5 +1,6 @@
 """Turn text into vectors with Cohere."""
 
+import time
 from typing import Literal
 
 from app.ai.cohere_client import get_cohere_client
@@ -8,6 +9,7 @@ from app.core.timing import measure
 
 InputType = Literal["search_document", "search_query"]
 BATCH_SIZE = 90  # Cohere accepts up to 96 texts per call
+_query_cache: dict[str, tuple[float, list[float]]] = {}
 
 
 async def embed_texts(
@@ -31,4 +33,13 @@ async def embed_texts(
 
 
 async def embed_query(text: str) -> list[float]:
-    return (await embed_texts([text], "search_query"))[0]
+    key = text.strip().casefold()
+    now = time.monotonic()
+    cached = _query_cache.get(key)
+    if cached and cached[0] > now:
+        return list(cached[1])
+    vector = (await embed_texts([text], "search_query"))[0]
+    if len(_query_cache) >= 512:
+        _query_cache.pop(next(iter(_query_cache)))
+    _query_cache[key] = (now + 600, vector)
+    return list(vector)

@@ -1,22 +1,35 @@
 """Persistent session and conversation operations."""
 
+import hashlib
 import json
 import re
+from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.agent import run_agent
+from app.ai.agent import AgentResult, run_agent
 from app.ai.tools.session_tools import ToolContext
 from app.core.config import get_settings
-from app.models import CartItem, ChatMessage, ChatSession, MenuAvailability, MenuItem
+from app.models import (
+    CartItem,
+    ChatMessage,
+    ChatSession,
+    ChatTurn,
+    MenuAvailability,
+    MenuItem,
+)
+from app.services import menu_cache
 from app.services.cart import view_cart
 from app.services.orders import confirmation_token, mask_phone_in_text
 
 GREETING = "Assalam-o-Alaikum! Welcome to Urban Tandoor & Grill 🔥 Aaj kya khana pasand karenge? Something spicy, rice, ya hamari famous dishes?"
-QUICK_REPLIES = ["🌶️ Something spicy", "🍚 Rice", "⭐ Famous dishes", "📋 Full menu"]
+from app.ai.router import CHIPS, browse, route_message
+from app.core.timing import current_timing
+
+QUICK_REPLIES = CHIPS
 
 
 class SessionNotFound(Exception):
@@ -118,7 +131,7 @@ def detect_language(message: str) -> str:
     return (
         "roman_ur"
         if re.search(
-            r"\b(aap|kya|hai|hain|mujhe|nahi|chahiye|karna|ji|kitna|kaise)\b",
+            r"\b(aap|kya|kia|hai|hain|mujhe|nahi|chahiye|chaiye|karna|ji|kitna|kaise|acha|hoga|chawal|mirchi|teekha)\b",
             message,
             re.IGNORECASE,
         )
@@ -126,21 +139,36 @@ def detect_language(message: str) -> str:
     )
 
 
-async def send_message(db: AsyncSession, session: ChatSession, text: str):
+async def send_message(db: AsyncSession, session: ChatSession, text: str, action: str | None = None, client_message_id: str | None = None):
     session = await db.scalar(
         select(ChatSession).where(ChatSession.id == session.id).with_for_update()
     )
     if session is None:
         raise SessionNotFound
+    request_hash = hashlib.sha256(json.dumps([text, action]).encode()).hexdigest()
+    if client_message_id:
+        previous = await db.scalar(select(ChatTurn).where(ChatTurn.session_id == session.id, ChatTurn.client_message_id == client_message_id))
+        if previous is not None:
+            if previous.request_hash != request_hash:
+                raise ValueError("Message id was already used for a different request")
+            return AgentResult(**previous.response["result"]), previous.response["cart"]
     if re.search(r"\bbas\s+itna\s+hi\b", text, re.IGNORECASE):
         offered = dict(session.suggestions_offered or {})
         for kind in ("pairing", "starter", "drink"):
             offered.setdefault(kind, False)
         session.suggestions_offered = offered
-    messages = await history(db, session.id, 20, include_events=True)
-    language = detect_language(text)
+    language = (session.language or detect_language(text)) if action else detect_language(text)
     settings = get_settings()
+    result = None
+    is_browse = False
+    if result is None:
+        selected_action = action or route_message(text)
+        result = await browse(db, session, selected_action, language) if selected_action else None
+        is_browse = result is not None
+    if result is not None and (timing := current_timing.get()) is not None:
+        timing.route = "action" if action else "router"
     current_cart = await view_cart(db, session, settings)
+    messages = await history(db, session.id, 12, include_events=True) if result is None else []
     token = None
     if (
         session.stage in {"review", "ordered"}
@@ -148,6 +176,7 @@ async def send_message(db: AsyncSession, session: ChatSession, text: str):
     ):
         token = confirmation_token(session, settings)
     state = f"stage={session.stage}; language={language}; branch_id={session.branch_id}; order_type={session.order_type}; party_size={session.party_size}; name_known={bool(session.draft_name)}; phone_known={bool(session.draft_phone)}; suggestions_offered={session.suggestions_offered}; cart={json.dumps(current_cart, default=str)}; confirmation_token={token}. Never reveal the token."
+    state += " Reply in Roman Urdu." if language == "roman_ur" else " Reply in English."
     explicit_confirmation = session.stage in {"review", "ordered"} and bool(
         re.fullmatch(
             r"\s*(yes|yes please|confirm|confirm order|haan|han|ji haan|ji han|jee haan|jee han|theek hai|ok|okay)[.!\s]*",
@@ -155,7 +184,8 @@ async def send_message(db: AsyncSession, session: ChatSession, text: str):
             re.IGNORECASE,
         )
     )
-    result = await run_agent(
+    if result is None:
+        result = await run_agent(
         db,
         text,
         [
@@ -176,21 +206,24 @@ async def send_message(db: AsyncSession, session: ChatSession, text: str):
             session.review_version,
             session.review_fingerprint,
         ),
-    )
+        )
     suggestions = getattr(result, "suggested_items", [])
     if suggestions:
         codes = [entry["code"] for entry in suggestions]
-        stmt = select(MenuItem).where(
-            MenuItem.is_active.is_(True), MenuItem.menu_code.in_(codes)
-        )
-        if session.branch_id:
-            stmt = stmt.join(
-                MenuAvailability, MenuAvailability.menu_item_id == MenuItem.id
-            ).where(
-                MenuAvailability.branch_id == session.branch_id,
-                MenuAvailability.is_available.is_(True),
+        if menu_cache.snapshot is not None:
+            items = {item.menu_code: item for item in menu_cache.snapshot.for_branch(session.branch_id) if item.menu_code in codes}
+        else:
+            stmt = select(MenuItem).where(
+                MenuItem.is_active.is_(True), MenuItem.menu_code.in_(codes)
             )
-        items = {item.menu_code: item for item in (await db.scalars(stmt)).all()}
+            if session.branch_id:
+                stmt = stmt.join(
+                    MenuAvailability, MenuAvailability.menu_item_id == MenuItem.id
+                ).where(
+                    MenuAvailability.branch_id == session.branch_id,
+                    MenuAvailability.is_available.is_(True),
+                )
+            items = {item.menu_code: item for item in (await db.scalars(stmt)).all()}
         result.suggested_items = [
             {
                 "menu_code": item.menu_code,
@@ -240,11 +273,15 @@ async def send_message(db: AsyncSession, session: ChatSession, text: str):
         )
     db.add(ChatMessage(session_id=session.id, role="assistant", content=result.reply))
     session.language = language
-    final_cart = await view_cart(db, session, settings)
+    final_cart = current_cart if is_browse else await view_cart(db, session, settings)
     if session.stage not in {"review", "ordered"} or (
         session.stage == "review" and session.review_version != session.cart_version
     ):
         session.stage = "cart" if final_cart["lines"] else "browsing"
     session.last_activity_at = datetime.now(UTC)
+    if client_message_id:
+        from fastapi.encoders import jsonable_encoder
+
+        db.add(ChatTurn(session_id=session.id, client_message_id=client_message_id, request_hash=request_hash, response=jsonable_encoder({"result": asdict(result), "cart": final_cart})))
     await db.commit()
     return result, final_cart

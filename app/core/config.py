@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     embedding_model: str = "embed-v4.0"
     embedding_dimensions: int = 1024
     llm_model: str = "command-a-03-2025"
+    session_llm_model: str = "command-r7b-12-2024"
     gst_rate: Decimal = Field(ge=0, le=1)
     order_token_secret: SecretStr | None = None
     delivery_min_order_pkr: Decimal = Field(default=Decimal(500), ge=0)

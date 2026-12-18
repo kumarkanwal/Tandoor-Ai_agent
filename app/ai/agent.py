@@ -26,7 +26,7 @@ from app.ai.tools.session_tools import ToolContext
 from app.core.config import get_settings
 from app.core.timing import measure
 
-MAX_STEPS = 8
+MAX_STEPS = 5
 FALLBACK_REPLY = "Sorry, I couldn't complete that. Please try rephrasing."
 INTENTS = {"order_taking", "complaint", "order_status", "restaurant_information"}
 
@@ -68,6 +68,7 @@ class AgentResult:
     order: dict | None = None
     review: dict | None = None
     suggested_items: list[dict[str, Any]] = field(default_factory=list)
+    quick_replies: list[dict[str, str] | str] = field(default_factory=list)
 
 
 def _text(message: Any) -> str:
@@ -120,7 +121,7 @@ async def run_agent(
     settings = get_settings()
     if state_block is not None:
         client = get_cohere_client()
-        model = settings.llm_model
+        model = settings.session_llm_model
     elif (
         getattr(settings, "groq_api_key", None)
         and settings.groq_api_key.get_secret_value().strip()
@@ -136,7 +137,11 @@ async def run_agent(
     else:
         client = get_cohere_client()
         model = settings.llm_model
-    intents = await classify_intents(client, model, user_message, history or [])
+    intents = (
+        []
+        if tool_context is not None
+        else await classify_intents(client, model, user_message, history or [])
+    )
     system_prompt = SYSTEM_PROMPT
     if legacy_safe:
         system_prompt += "\nThis deprecated endpoint cannot place orders or retrieve order status. Ask the guest to start a chat session for those actions."

@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import JSON, Column, DateTime, Index
+from sqlalchemy import JSON, Column, DateTime, Index, UniqueConstraint
 from sqlmodel import Field
 
 from app.models.base import TimestampMixin, utc_now
@@ -47,3 +47,13 @@ class ChatMessage(TimestampMixin, table=True):
     content: str
     tool_name: str | None = Field(default=None, max_length=100)
     tool_args: dict | None = Field(default=None, sa_column=Column(JSON, nullable=True))
+
+
+class ChatTurn(TimestampMixin, table=True):
+    __tablename__ = "chat_turn"
+    __table_args__ = (UniqueConstraint("session_id", "client_message_id"),)
+    id: int | None = Field(default=None, primary_key=True)
+    session_id: UUID = Field(foreign_key="chat_session.id", index=True)
+    client_message_id: str = Field(max_length=64)
+    request_hash: str = Field(max_length=64)
+    response: dict = Field(sa_column=Column(JSON, nullable=False))

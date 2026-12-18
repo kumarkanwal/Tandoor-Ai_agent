@@ -53,7 +53,11 @@ def fake_cohere(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
 
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(json.loads(request.content))
-        return httpx.Response(200, json=next(responses))
+        data = requests[-1]
+        response = next(responses)
+        if response is classification and data.get("tools"):
+            response = next(responses)
+        return httpx.Response(200, json=response)
 
     client = cohere.AsyncClientV2(
         api_key="test",
@@ -65,7 +69,7 @@ def fake_cohere(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
     monkeypatch.setattr(
         agent,
         "get_settings",
-        lambda: SimpleNamespace(openrouter_api_key=None, llm_model="test-model"),
+        lambda: SimpleNamespace(openrouter_api_key=None, llm_model="test-model", session_llm_model="test-session-model"),
     )
     return requests
 
@@ -100,7 +104,8 @@ async def test_session_agent_uses_session_tool_dispatcher(
     )
     assert result.reply == "Chicken Biryani is PKR 420."
     assert dispatcher.await_args.args[0] is context
-    assert "stage=browsing" in fake_cohere[1]["messages"][0]["content"]
+    assert "stage=browsing" in fake_cohere[0]["messages"][0]["content"]
+    assert fake_cohere[0]["model"] == "test-session-model"
 
 
 async def test_chat_endpoint_returns_reply(monkeypatch: pytest.MonkeyPatch) -> None:

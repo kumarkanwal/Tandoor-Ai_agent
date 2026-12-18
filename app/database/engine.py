@@ -38,10 +38,16 @@ def get_engine() -> AsyncEngine:
     query.pop("ssl", None)
     url = url.set(query=query)
 
+    connect_args = {"ssl": "require"}
+    if "-pooler" in (url.host or ""):
+        connect_args.update({"statement_cache_size": 0, "prepared_statement_cache_size": 0})
     engine = create_async_engine(
         url,
+        pool_size=5,
+        max_overflow=5,
         pool_pre_ping=True,
-        connect_args={"ssl": "require"},
+        pool_recycle=300,
+        connect_args=connect_args,
     )
     if isinstance(engine, AsyncEngine):
         @event.listens_for(engine.sync_engine, "before_cursor_execute")

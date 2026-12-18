@@ -40,6 +40,7 @@ async def test_message_loads_history_and_persists_turn(monkeypatch) -> None:
         return_value=SimpleNamespace(reply="Ji", tools_used=[], review=None, order=None)
     )
     monkeypatch.setattr(chat_sessions, "run_agent", agent)
+    monkeypatch.setattr(chat_sessions, "route_message", lambda text: None)
     monkeypatch.setattr(
         chat_sessions, "view_cart", AsyncMock(return_value={"lines": [], "bill": {}})
     )
