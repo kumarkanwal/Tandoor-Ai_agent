@@ -28,6 +28,7 @@ class ChatSession(TimestampMixin, table=True):
     suggestions_offered: dict = Field(
         default_factory=dict, sa_column=Column(JSON, nullable=False)
     )
+    pending_items: list = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
     language: str | None = Field(default=None, max_length=12)
     stage: str = Field(default="greeting", max_length=20)
     status: str = Field(default="active", max_length=20)

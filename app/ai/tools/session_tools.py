@@ -71,10 +71,27 @@ async def search_menu(
     titles = [doc["title"] for doc in documents]
     if menu_cache.snapshot is not None:
         items = menu_cache.snapshot.for_branch(ctx.session.branch_id)
-        items = [item for item in items if (max_price_pkr is None or item.price_pkr is not None and item.price_pkr <= max_price_pkr) and (min_spice is None or item.spice_level is not None and item.spice_level >= min_spice) and (vegetarian is None or item.is_vegetarian == vegetarian) and (not course or item.course == course)]
+        items = [
+            item
+            for item in items
+            if (
+                max_price_pkr is None
+                or item.price_pkr is not None
+                and item.price_pkr <= max_price_pkr
+            )
+            and (
+                min_spice is None
+                or item.spice_level is not None
+                and item.spice_level >= min_spice
+            )
+            and (vegetarian is None or item.is_vegetarian == vegetarian)
+            and (not course or item.course == course)
+        ]
         matched = [item for item in items if item.name in titles]
         matched.sort(key=lambda item: titles.index(item.name))
-        if len(matched) < 3 and any(v is not None for v in (max_price_pkr, min_spice, vegetarian, course)):
+        if len(matched) < 3 and any(
+            v is not None for v in (max_price_pkr, min_spice, vegetarian, course)
+        ):
             matched.extend(item for item in items if item.name not in titles)
         return [describe(item) for item in matched[:25]]
     stmt = available(select(MenuItem), ctx.session.branch_id)
@@ -89,14 +106,20 @@ async def search_menu(
     items = list((await ctx.db.scalars(stmt)).all())
     matching = [item for item in items if item.name in titles]
     matching.sort(key=lambda item: titles.index(item.name))
-    if len(matching) < 3 and any(v is not None for v in (max_price_pkr, min_spice, vegetarian, course)):
+    if len(matching) < 3 and any(
+        v is not None for v in (max_price_pkr, min_spice, vegetarian, course)
+    ):
         matching.extend(item for item in items if item.name not in titles)
     return [describe(item) for item in matching[:25]]
 
 
 async def get_featured_items(ctx: ToolContext, course: str | None = None):
     if menu_cache.snapshot is not None:
-        return [describe(item) for item in menu_cache.snapshot.for_branch(ctx.session.branch_id) if item.is_featured and (not course or item.course == course)][:25]
+        return [
+            describe(item)
+            for item in menu_cache.snapshot.for_branch(ctx.session.branch_id)
+            if item.is_featured and (not course or item.course == course)
+        ][:25]
     stmt = available(
         select(MenuItem).where(MenuItem.is_featured.is_(True)), ctx.session.branch_id
     )
@@ -124,14 +147,27 @@ async def get_menu_item(ctx: ToolContext, name: str):
 async def get_pairings(ctx: ToolContext, item: str):
     if menu_cache.snapshot is not None:
         items = menu_cache.snapshot.for_branch(ctx.session.branch_id)
-        choices = [entry for entry in items if item.casefold() in entry.name.casefold() or item.casefold() == entry.menu_code.casefold()]
-        exact = [entry for entry in choices if item.casefold() in (entry.name.casefold(), entry.menu_code.casefold())]
+        choices = [
+            entry
+            for entry in items
+            if item.casefold() in entry.name.casefold()
+            or item.casefold() == entry.menu_code.casefold()
+        ]
+        exact = [
+            entry
+            for entry in choices
+            if item.casefold() in (entry.name.casefold(), entry.menu_code.casefold())
+        ]
         if len(exact) == 1:
             choices = exact
         if len(choices) != 1:
             raise cart.CartError("Please choose an available menu item.")
         by_id = {entry.id: entry for entry in items}
-        return [describe(by_id[paired_id]) for source_id, paired_id, _ in menu_cache.snapshot.pairings if source_id == choices[0].id and paired_id in by_id]
+        return [
+            describe(by_id[paired_id])
+            for source_id, paired_id, _ in menu_cache.snapshot.pairings
+            if source_id == choices[0].id and paired_id in by_id
+        ]
     selected = await cart.resolve_item(ctx.db, item, ctx.session.branch_id)
     stmt = (
         select(MenuItem)
@@ -273,6 +309,16 @@ async def set_order_details(
 async def add_to_cart(
     ctx: ToolContext, item: str, quantity: int, note: str | None = None
 ):
+    if not ctx.session.order_type or not ctx.session.branch_id:
+        if type(quantity) is not int or not 1 <= quantity <= 20:
+            raise cart.CartError("Please choose a quantity from 1 to 20.")
+        entry = {"item": item, "quantity": quantity, "note": note}
+        if entry not in ctx.session.pending_items:
+            ctx.session.pending_items = [*ctx.session.pending_items, entry]
+        return {
+            "pending": item,
+            "missing": "order_type" if not ctx.session.order_type else "branch",
+        }
     return await cart.change_cart(ctx.db, ctx.session, item, quantity, note, "add")
 
 
