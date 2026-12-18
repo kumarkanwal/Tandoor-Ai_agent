@@ -54,6 +54,7 @@ export function dishCards(
   dishes: Dish[],
   add: (dish: Dish) => void,
   busy: boolean,
+  recentlyAdded = new Set<string>(),
 ): HTMLElement {
   const row = element("div", "dish-row");
   row.setAttribute("aria-label", "Suggested dishes");
@@ -69,7 +70,7 @@ export function dishCards(
       "dish-meta",
       `Serves ${dish.serves_persons}${dish.spice_level ? ` · 🌶 ${dish.spice_level}` : ""}${dish.is_vegetarian ? " · Veg" : ""}`,
     );
-    const button = element("button", "add-dish", "+ Add");
+    const button = element("button", "add-dish", recentlyAdded.has(dish.menu_code) ? "✓ Added" : "+ Add");
     button.type = "button";
     button.disabled = busy;
     button.setAttribute("aria-label", `Add ${dish.name}`);

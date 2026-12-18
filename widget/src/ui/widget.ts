@@ -17,7 +17,8 @@ export class Widget {
   private sessions: SessionManager;
   private state = initialState();
   private panel = element("section", "panel");
-  private launcher = element("button", "launcher", "💬");
+  private recentlyAdded = new Set<string>();
+  private launcher = element("button", "launcher", "🔥");
   private launcherWrap = element("div", "launcher-wrap");
   private dot = element("span", "unread");
   private tooltip = element("span", "launcher-tooltip", "Order here");
@@ -484,12 +485,15 @@ export class Widget {
     const added = cart?.lines.filter((line) => line.quantity > (old.get(line.menu_code) ?? 0)) ?? [];
     this.state.cart = cart;
     if (added.length) {
+      this.recentlyAdded = new Set(added.map(line=>line.menu_code));
       const line = added[0];
       const quantity = line.quantity - (old.get(line.menu_code) ?? 0);
       this.cartToast = `+${quantity} ${line.name}`;
       if (this.cartToastTimer) clearTimeout(this.cartToastTimer);
       this.cartToastTimer = setTimeout(() => {
         this.cartToast = null;
+        this.recentlyAdded.clear();
+        this.renderMessages();
         this.renderCart();
       }, 2000);
     }
@@ -602,6 +606,7 @@ export class Widget {
             void this.addDish(dish);
           },
           this.state.busy,
+          this.recentlyAdded,
         ),
       );
     if (message.order)

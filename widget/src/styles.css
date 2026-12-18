@@ -173,7 +173,7 @@ textarea:focus-visible {
   justify-content: flex-end;
 }
 .message-content {
-  max-width: 85%;
+  max-width: 80%;
   min-width: 0;
 }
 .bot-avatar {
@@ -326,9 +326,10 @@ textarea:focus-visible {
   background: #fff;
   color: #9a3412;
   border-radius: 8px;
-  padding: 5px;
+  padding: 8px;
+  min-height: 40px;
   font-weight: 700;
-  font-size: 12px;
+  font-size: 14px;
 }
 .cart-area {
   position: relative;
@@ -497,13 +498,14 @@ textarea:focus-visible {
   transform: translate(-50%, -50%);
 }
 .shell.centered .panel {
-  width: var(--widget-width, 480px);
-  height: var(--widget-height, 85vh);
+  width: var(--widget-width, 420px);
+  height: var(--widget-height, min(720px, 85vh));
 }
 .shell.centered .launcher-wrap {
   display: none;
 }
 @media (max-width: 599px) {
+  .launcher-tooltip { display: none; }
   .shell {
     bottom: 16px;
   }

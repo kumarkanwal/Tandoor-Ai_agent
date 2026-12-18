@@ -48,6 +48,7 @@ try {
   const page = await browser.newPage({
     viewport: { width: 1440, height: 900 },
   });
+  page.setDefaultTimeout(6000);
   page.on("pageerror", (error) => errors.push(error.message));
   await page.route("**/api/v1/**", async (route) => {
     const url = new URL(route.request().url());
@@ -60,6 +61,17 @@ try {
         quick_replies: ["🍚 Rice", "⭐ Famous dishes"],
       };
     else if (url.pathname.endsWith("/messages") && method === "POST") {
+      if (route.request().postDataJSON().action === "add_item:M1") {
+        quantity += 1;
+        return route.fulfill({ json: {
+          reply: "Added Chicken Karahi.",
+          quick_replies: [{label: "2", action: "set_party_size:2"}],
+          stage: "cart",
+          cart: getCart(),
+          order: null,
+          suggested_items: [],
+        }});
+      }
       phase += 1;
       if (phase === 1)
         body = {
@@ -119,14 +131,22 @@ try {
       body: JSON.stringify(body),
     });
   });
-  await page.goto("http://localhost:5173/demo/", { waitUntil: "networkidle" });
+  await page.route("https://widget.test/", route=>route.fulfill({
+    contentType:"text/html",
+    body:'<!doctype html><meta charset="utf-8"><body><script src="/urban-tandoor-widget.js" data-api-base="https://widget.test"></script></body>'
+  }));
+  await page.route("https://widget.test/urban-tandoor-widget.js",route=>route.fulfill({path:"dist/urban-tandoor-widget.js",contentType:"application/javascript"}));
+  await page.goto("https://widget.test/");
   await page.getByRole("button", { name: "Open chat" }).click();
   await page.getByRole("button", { name: "🍚 Rice" }).click();
   await page.getByRole("button", { name: "Add Chicken Karahi" }).click();
+  await page.getByText("✓ Added").waitFor({timeout:1200});
+  await page.locator(".cart-bar").click();
   await page.getByRole("button", { name: "Remove one Chicken Karahi" }).click();
   await page
     .getByRole("button", { name: /Chicken Karahi removed. Undo/ })
     .click();
+  await page.locator(".cart-bar").click();
   await page.getByRole("button", { name: "Add one Chicken Karahi" }).click();
   await mkdir("test-results", { recursive: true });
   await page.screenshot({ path: "test-results/widget-desktop.png" });
