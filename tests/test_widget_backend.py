@@ -182,6 +182,8 @@ async def test_suggestions_are_deduplicated_limited_and_branch_checked(
     monkeypatch,
 ) -> None:
     session = ChatSession(id=uuid4(), branch_id=1, order_type="takeaway")
+    # This test exercises the SQL fallback, independent of earlier cache refreshes.
+    monkeypatch.setattr(chat_service.menu_cache, "snapshot", None)
     items = [MenuItem(id=i, menu_code=f"M{i}", name=f"Dish {i}") for i in range(1, 8)]
     result = AgentResult(
         reply="Here are some dishes.",
