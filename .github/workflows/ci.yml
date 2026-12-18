@@ -68,7 +68,11 @@ jobs:
           printf '%s\n' "$VPS_SSH_KEY" | tr -d '\r' > "$key"
           unset VPS_SSH_KEY
           echo 'tandoor-vps ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMsUvmIVwN4wUa3VbmBGb3QKUwX9xhAtcKVERLwfVXxM' > "$RUNNER_TEMP/known_hosts"
-          ssh -i "$key" -o BatchMode=yes -o IdentitiesOnly=yes -o HostKeyAlias=tandoor-vps -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" "$VPS_USER@$VPS_HOST" "bash -se -- $GITHUB_SHA" <<'REMOTE'
+          if ! getent ahostsv4 "$VPS_HOST" | awk '{print $1}' | grep -Fx '2.25.189.195' >/dev/null; then
+            echo "VPS_HOST does not resolve to the approved Tandoor server"
+            exit 1
+          fi
+          ssh -4 -o ConnectTimeout=15 -o ConnectionAttempts=3 -o ServerAliveInterval=20 -i "$key" -o BatchMode=yes -o IdentitiesOnly=yes -o HostKeyAlias=tandoor-vps -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" "$VPS_USER@$VPS_HOST" "bash -se -- $GITHUB_SHA" <<'REMOTE'
           cd /root/apps/tandoor
           exec 9>/run/lock/tandoor-deploy.lock
           flock -w 600 9
