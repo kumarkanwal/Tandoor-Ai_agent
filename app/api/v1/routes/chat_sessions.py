@@ -118,6 +118,18 @@ async def change_button_cart(
     try:
         change = await change_cart(db, session, code, quantity, None, mode)
         cart = await view_cart(db, session, get_settings())
+        if not cart["lines"]:
+            session.suggestions_offered = {}
+        elif (
+            change["quantity"] == 0
+            or session.suggestions_offered.get("active") == "serving"
+        ):
+            session.suggestions_offered = {
+                **session.suggestions_offered,
+                "active": None,
+                "awaiting": False,
+                "edit_request": None,
+            }
         event = (
             f"Guest removed {change['item']} from the cart using the cart buttons."
             if change["quantity"] == 0

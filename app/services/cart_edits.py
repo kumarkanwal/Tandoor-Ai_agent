@@ -158,7 +158,7 @@ def matches(name, names, aliases):
     return [c for c in scores if scores[c] == max(scores.values())]
 
 
-async def edit(ctx, request, cart, change):
+async def edit(ctx, request, cart, change, *, serving_accepted=False):
     session = ctx.session
     en = session.language == "en"
     flags = dict(session.suggestions_offered)
@@ -256,5 +256,13 @@ async def edit(ctx, request, cart, change):
         message = (
             f"{names[code]} is now {qty}." if en else f"{names[code]} ab {qty} hai."
         )
-    session.suggestions_offered = {**flags, "last_edit": code, "edit_request": None}
+    if active := flags.get("active"):
+        flags[active] = False
+    session.suggestions_offered = {
+        **flags,
+        "active": None,
+        "last_edit": code,
+        "edit_request": None,
+        "edited": not serving_accepted,
+    }
     return AgentResult("✅ " + message)

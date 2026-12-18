@@ -134,3 +134,19 @@ def test_rice_pairings():
         assert not {"MENU045", "MENU048"}.intersection(codes)
         assert codes[-1] == "MENU100"
     assert guided.money("1829.00") == "Rs 1,829"
+
+
+async def test_edit_dismisses_pending_offer(setup):
+    ctx, cart, _ = setup
+    ctx.session.suggestions_offered = {
+        "share": True,
+        "active": "pairing",
+        "code": "MENU032",
+    }
+    result = await guided.handle(ctx, "only 1 chicken biryani", None, cart)
+    cart["lines"][0]["quantity"] = 1
+    cart["bill"] = {"subtotal": 420, "total": 483}
+    await guided.guide(ctx, result, cart, True)
+    assert result.reply == "✅ Chicken Biryani ab 1 hai. Cart: 1 item · Rs 420"
+    assert not ctx.session.suggestions_offered.get("active")
+    assert result.quick_replies == guided.CHECKOUT

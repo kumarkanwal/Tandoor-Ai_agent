@@ -278,7 +278,11 @@ async def handle(
                     "Your cart changed." if en else "Cart badal gaya hai."
                 )
             return await cart_edits.edit(
-                ctx, ("set", flags["code"], flags["qty"], ""), cart, change_cart
+                ctx,
+                ("set", flags["code"], flags["qty"], ""),
+                cart,
+                change_cart,
+                serving_accepted=True,
             )
         action = "add_item:" + flags["code"]
     if action and action.startswith(("accept_", "decline_suggestion:")):
@@ -476,7 +480,12 @@ async def guide(ctx, result, cart, advance):
     if result.reply.startswith("✅"):
         count = sum(l["quantity"] for l in lines)
         result.reply += f" Cart: {count} item{'s' if count != 1 else ''} · {money(cart['bill']['subtotal'])}"
+    edited = flags.pop("edited", False)
+    if edited:
+        session.suggestions_offered = flags
     if not lines:
+        if edited:
+            session.suggestions_offered = {}
         result.quick_replies = result.quick_replies or CHIPS
         result.reply = result.reply or "Kya order karenge?"
         return
@@ -486,6 +495,9 @@ async def guide(ctx, result, cart, advance):
     if session.stage == "review" and session.customer_id:
         result.review = await orders.review_order(ctx.db, session, ctx.settings)
         result.quick_replies = REVIEW
+        return
+    if edited:
+        result.quick_replies = CHECKOUT
         return
     dine = session.order_type == "dine_in"
     if dine and not session.party_size:
