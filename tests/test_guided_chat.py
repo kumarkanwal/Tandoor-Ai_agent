@@ -91,3 +91,124 @@ async def test_agent_receives_history_and_session_state(monkeypatch):
             "Chicken Malai Boti",
         )
     )
+
+
+async def test_chip_checkout_never_needs_agent(monkeypatch):
+    from app.models import MenuItem
+    from app.services import menu_cache
+
+    session = ChatSession()
+    db = Mock(
+        scalar=AsyncMock(return_value=session), commit=AsyncMock(), flush=AsyncMock()
+    )
+    items = tuple(
+        MenuItem(
+            id=n,
+            menu_code=str(n),
+            name=name,
+            course=course,
+            price_pkr=100,
+            spice_level=2,
+            prep_time_minutes=10,
+        )
+        for n, (name, course) in enumerate(
+            [
+                ("Karahi", "main"),
+                ("Naan", "bread"),
+                ("Tikka", "starter"),
+                ("Mineral Water", "drink"),
+            ],
+            1,
+        )
+    )
+    monkeypatch.setattr(
+        menu_cache,
+        "snapshot",
+        menu_cache.MenuSnapshot(
+            items, frozenset((1, i.id) for i in items), ((1, 2, 0),)
+        ),
+    )
+    cart = {
+        "lines": [],
+        "bill": {"subtotal": 200, "gst_amount": 30, "delivery_fee": 0, "total": 230},
+    }
+
+    async def details(ctx, **kwargs):
+        for key, value in kwargs.items():
+            if key == "branch":
+                session.branch_id = 1
+            else:
+                setattr(session, key, value)
+
+    async def add(db, session, code, quantity, *args):
+        item = items[int(code) - 1]
+        cart["lines"].append(
+            {
+                "menu_code": code,
+                "course": item.course,
+                "name": item.name,
+                "quantity": quantity,
+                "line_total": 100,
+            }
+        )
+        return {"item": item.name}
+
+    async def contact(ctx, name, phone):
+        session.customer_id = 1
+
+    async def review(*args):
+        session.stage = "review"
+        session.review_version = session.cart_version
+        session.review_fingerprint = "review"
+        return {"cart": cart, "confirmation_token": "test"}
+
+    async def place(*args):
+        session.stage = "ordered"
+        return {"order_number": "DEMO", "total": 230, "status": "placed"}
+
+    agent = AsyncMock(side_effect=AssertionError("unexpected model call"))
+    monkeypatch.setattr(chat_sessions, "run_agent", agent)
+    monkeypatch.setattr(chat_sessions, "view_cart", AsyncMock(return_value=cart))
+    monkeypatch.setattr(guided_chat, "set_order_details", details)
+    monkeypatch.setattr(guided_chat, "change_cart", add)
+    monkeypatch.setattr(guided_chat, "set_customer_details", contact)
+    monkeypatch.setattr(guided_chat.orders, "review_order", review)
+    monkeypatch.setattr(guided_chat.orders, "place_order", place)
+    result = AgentResult(chat_sessions.GREETING)
+    chips = chat_sessions.QUICK_REPLIES
+    for action in (
+        "browse_spicy",
+        "add_item:1",
+        "set_order_type:dine_in",
+        "set_branch:UTG-KHI-001",
+        "set_party_size:2",
+        "share_mode:share",
+        "accept_pairing",
+        "decline_suggestion:starter",
+        "decline_suggestion:drink",
+        "done_adding",
+        None,
+        "confirm_order",
+    ):
+        if action == "add_item:1":
+            assert result.suggested_items[0]["name"] == "Karahi"
+            text = "Add 1 Karahi"
+        elif action:
+            text = next(chip["label"] for chip in chips if chip["action"] == action)
+        else:
+            text = "Demo Guest, 03009998765"
+        result, _ = await chat_sessions.send_message(db, session, text, action)
+        chips = result.quick_replies
+        assert chips and result.reply
+    assert [item["name"] for item in cart["lines"]] == ["Karahi", "Naan"]
+    assert result.order["status"] == "placed"
+    assert chips == guided_chat.PLACED
+    agent.assert_not_called()
+
+
+async def test_branch_already_known_keeps_pending_quantity_and_asks_only_type():
+    ctx = SimpleNamespace(session=ChatSession(branch_id=1))
+    result = await guided_chat.handle(ctx, "Add 2 Chicken Malai Boti", None)
+    assert result.quick_replies == guided_chat.ORDER_CHIPS
+    assert "branch" not in result.reply.lower()
+    assert ctx.session.pending_items == [{"item": "Chicken Malai Boti", "quantity": 2}]

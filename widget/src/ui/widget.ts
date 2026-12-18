@@ -616,7 +616,7 @@ export class Widget {
           this.state.session,
           this.branchName,
           (number) => {
-            void this.send(`Mera order kahan hai? Order number ${number}`);
+            void this.send(`Track order ${number}`, "track_order");
           },
         ),
       );
