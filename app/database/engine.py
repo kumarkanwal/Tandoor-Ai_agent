@@ -38,7 +38,13 @@ def get_engine() -> AsyncEngine:
     query.pop("ssl", None)
     url = url.set(query=query)
 
-    connect_args = {"ssl": "require"}
+    connect_args = {
+        "ssl": False
+        if url.host in {"localhost", "127.0.0.1", "::1"}
+        and url.query.get("ci_local") == "1"
+        else "require"
+    }
+    url = url.difference_update_query(["ci_local"])
     engine = create_async_engine(
         url,
         pool_size=5,
@@ -48,15 +54,23 @@ def get_engine() -> AsyncEngine:
         connect_args=connect_args,
     )
     if isinstance(engine, AsyncEngine):
+
         @event.listens_for(engine.sync_engine, "before_cursor_execute")
-        def before_cursor_execute(conn, cursor, statement, parameters, context, executemany):
+        def before_cursor_execute(
+            conn, cursor, statement, parameters, context, executemany
+        ):
             context._chat_query_started = time.perf_counter()
 
         @event.listens_for(engine.sync_engine, "after_cursor_execute")
-        def after_cursor_execute(conn, cursor, statement, parameters, context, executemany):
+        def after_cursor_execute(
+            conn, cursor, statement, parameters, context, executemany
+        ):
             timing = current_timing.get()
             if timing is not None:
-                timing.db_ms.append(round((time.perf_counter() - context._chat_query_started) * 1000, 1))
+                timing.db_ms.append(
+                    round((time.perf_counter() - context._chat_query_started) * 1000, 1)
+                )
+
     return engine
 
 

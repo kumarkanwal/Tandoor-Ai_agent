@@ -1,0 +1,33 @@
+name: tandoor
+x-app: &app
+  image: tandoor-api:latest
+  env_file: ../.env
+  networks: [proxy]
+services:
+  tandoor-migrate:
+    <<: *app
+    container_name: tandoor-migrate
+    command: ["alembic", "upgrade", "head"]
+    healthcheck:
+      disable: true
+  tandoor-api:
+    <<: *app
+    build:
+      context: ..
+    container_name: tandoor-api
+    restart: unless-stopped
+    depends_on:
+      tandoor-migrate:
+        condition: service_completed_successfully
+    networks:
+      proxy:
+        aliases: [tandoor-api]
+    volumes:
+      - menu-images:/app/static/menu
+      - ../data/menu_images:/app/data/menu_images:ro
+networks:
+  proxy:
+    external: true
+volumes:
+  menu-images:
+    name: tandoor-menu-images

@@ -4,7 +4,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -131,10 +131,20 @@ def widget_bundle():
     return FileResponse(
         path,
         media_type="application/javascript",
-        headers={"Cache-Control": "public, max-age=3600"},
+        headers={"Cache-Control": "public, max-age=86400"},
     )
 
 
 @app.get("/health")
 def health_check() -> dict[str, str]:
     return {"status": "healthy"}
+
+
+@app.get("/", include_in_schema=False)
+@app.get("/website", include_in_schema=False)
+def demo(request: Request):
+    name = "website.html" if request.url.path == "/website" else "index.html"
+    return FileResponse(
+        Path(__file__).resolve().parents[1] / "widget" / "demo" / name,
+        headers={"Cache-Control": "no-store"},
+    )

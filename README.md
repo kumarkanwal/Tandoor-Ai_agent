@@ -281,3 +281,9 @@ uv run pytest
 ---
 
 > **Note:** All restaurant data is synthetic demo data.
+
+## Production
+
+[Chat demo](https://tandoor.kanwalkumar.com/) · [Website demo](https://tandoor.kanwalkumar.com/website) · [Runbook](deploy/RUNBOOK.md)
+
+Keep one Uvicorn worker. The menu cache, FAQ cache and rate limiter are process-local. Move them to shared storage such as Redis before scaling out.

@@ -1,0 +1,2 @@
+*.sh text eol=lf
+deploy/tandoor-backup text eol=lf
