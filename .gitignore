@@ -12,3 +12,4 @@ __pycache__/
 static/menu/*
 !static/menu/.gitkeep
 data/menu_images/
+/data/menu_photos.zip

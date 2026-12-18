@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import mimetypes
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
@@ -88,6 +89,8 @@ app.add_middleware(
 
 app.include_router(health_router)
 app.include_router(api_v1_router)
+# The slim production image has no system MIME entry for WebP.
+mimetypes.add_type("image/webp", ".webp")
 app.mount(
     "/static/menu",
     StaticFiles(directory=str(Path(__file__).resolve().parents[1] / "static" / "menu")),

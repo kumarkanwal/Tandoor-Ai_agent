@@ -262,7 +262,9 @@ async def test_agent_collects_and_deduplicates_suggested_tool_items(
     )
     monkeypatch.setattr(agent, "get_cohere_client", lambda: client)
     monkeypatch.setattr(
-        agent, "get_settings", lambda: SimpleNamespace(llm_model="test", session_llm_model="test")
+        agent,
+        "get_settings",
+        lambda: SimpleNamespace(llm_model="test", session_llm_model="test"),
     )
     monkeypatch.setattr(
         agent,
@@ -277,3 +279,19 @@ async def test_agent_collects_and_deduplicates_suggested_tool_items(
         AsyncMock(), "rice", state_block="stage=browsing", tool_context=object()
     )
     assert result.suggested_items == [{"code": "M1", "name": "Rice"}]
+
+
+async def test_menu_photo_is_served_as_webp(monkeypatch, tmp_path):
+    mount = next(
+        route for route in app.routes if getattr(route, "name", None) == "menu-images"
+    )
+    monkeypatch.setattr(mount.app, "all_directories", [str(tmp_path)])
+    photo = menu_images.convert_image(make_png())
+    (tmp_path / "MENU001.webp").write_bytes(photo)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.get("/static/menu/MENU001.webp")
+    assert response.content == photo
+    assert response.headers["content-type"] == "image/webp"
+    assert response.headers["cache-control"] == "public, max-age=86400"
