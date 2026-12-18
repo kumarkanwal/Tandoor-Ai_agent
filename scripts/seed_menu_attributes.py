@@ -16,10 +16,11 @@ from app.models import MenuItem, MenuPairing
 def defaults(item: MenuItem) -> dict:
     text = f"{item.name} {item.category or ''}".lower()
     if any(
-        word in text
+        word in text.split()
         for word in (
             "drink",
             "beverage",
+            "beverages",
             "water",
             "juice",
             "lassi",
@@ -52,7 +53,23 @@ def defaults(item: MenuItem) -> dict:
         course, minutes = "starter", 20
     else:
         course, minutes = "main", 30
+    if item.category == "Breakfast" and course == "main":
+        minutes = 12
+    if "fries" in text:
+        course, minutes = "side", 10
+    if "wings" in text or "nuggets" in text:
+        course, minutes = "starter", 15
+    if "chinese" in text and course == "main":
+        minutes = 20
     vegetarian_terms = (
+        "mushroom pasta",
+        "arrabbiata",
+        "aloo",
+        "plain paratha",
+        "puri",
+        "pancakes",
+        "masala fries",
+        "french fries",
         "daal",
         "vegetable",
         "veggie",
@@ -90,10 +107,19 @@ def defaults(item: MenuItem) -> dict:
     spice = (
         0
         if course in {"drink", "dessert", "bread"}
+        or item.category == "Breakfast"
+        and "chana" not in text
+        or "plain french" in text
         else 3
-        if any(word in text for word in ("achari", "bihari", "kung pao", "chilli", "jalfrezi"))
+        if any(
+            word in text
+            for word in ("achari", "bihari", "kung pao", "chilli", "jalfrezi")
+        )
         else 1
-        if any(word in text for word in ("malai", "reshmi", "white karahi", "raita", "salad"))
+        if any(
+            word in text
+            for word in ("malai", "reshmi", "white karahi", "raita", "salad")
+        )
         else 2
     )
     return {
@@ -121,7 +147,8 @@ async def main() -> None:
                     )
                 ).all()
             )
-            groups = ("raita", "salad", "naan", "drink")
+            groups = ("raita", "salad", "naan", "drink", "dessert")
+            created = 0
             pairings = []
             for group in groups:
                 matches = sorted(
@@ -129,19 +156,25 @@ async def main() -> None:
                         i
                         for i in items
                         if i.is_active
-                        and (
-                            group in i.name.lower()
-                            or (group == "drink" and i.course == "drink")
-                        )
+                        and (group in i.name.lower() or i.course == group)
                     ),
-                    key=lambda i: i.name,
+                    key=lambda i: (
+                        i.name not in {"Plain Naan", "Soft Drink Can", "Kheer"},
+                        i.name,
+                    ),
                 )
                 if matches:
                     pairings.append(matches[0])
             for item in items:
                 if item.is_active and item.course in {"main", "starter"}:
-                    for priority, side in enumerate(pairings):
+                    choices = (
+                        [side for side in pairings if side.course == "drink"]
+                        if item.category == "Fast Food"
+                        else pairings
+                    )
+                    for priority, side in enumerate(choices):
                         if item.id != side.id and (item.id, side.id) not in existing:
+                            created += 1
                             session.add(
                                 MenuPairing(
                                     menu_item_id=item.id,
@@ -150,6 +183,9 @@ async def main() -> None:
                                     priority=priority,
                                 )
                             )
+            print(
+                f"Seeded {len(items)} items, {created} new pairings, {len(existing) + created} total"
+            )
     finally:
         await dispose_engine()
 
