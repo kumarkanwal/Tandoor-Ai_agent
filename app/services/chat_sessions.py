@@ -5,7 +5,7 @@ import json
 import re
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.ai.agent import AgentResult, run_agent
 from app.ai.tools.session_tools import ToolContext
 from app.core.config import get_settings
+from app.database.session import get_session_factory
 from app.models import (
     CartItem,
     ChatMessage,
@@ -22,11 +23,11 @@ from app.models import (
     MenuItem,
 )
 from app.services import guided_chat, menu_cache
-from app.services.cart import CartError, view_cart
+from app.services.cart import CartError, cart_snapshot, view_cart
 from app.services.orders import confirmation_token, mask_phone_in_text
 
 GREETING = "Assalam-o-Alaikum! Welcome to Urban Tandoor & Grill 🔥 Aaj kya khana pasand karenge? Something spicy, rice, ya hamari famous dishes?"
-from app.ai.router import CHIPS, browse, route_message
+from app.ai.router import CHIPS, browse, faq, route_message, semantic_route
 from app.core.timing import current_timing
 
 QUICK_REPLIES = CHIPS
@@ -139,16 +140,77 @@ def detect_language(message: str) -> str:
     )
 
 
+async def load_turn(db, session_id):
+    rows = (
+        await db.execute(
+            select(ChatSession, CartItem, MenuItem)
+            .outerjoin(CartItem, CartItem.session_id == ChatSession.id)
+            .outerjoin(MenuItem, MenuItem.id == CartItem.menu_item_id)
+            .where(ChatSession.id == session_id)
+            .order_by(CartItem.id)
+            .with_for_update(of=ChatSession, key_share=True)
+            .execution_options(populate_existing=True)
+        )
+    ).all()
+    if not rows:
+        raise SessionNotFound
+    session = rows[0][0]
+    if session.status != "active" or session.last_activity_at < datetime.now(
+        UTC
+    ) - timedelta(hours=get_settings().session_idle_hours):
+        await get_session(db, session_id)
+    return session, cart_snapshot(
+        [(c, i) for _, c, i in rows if c is not None], session, get_settings()
+    )
+
+
+async def drain_messages(db, session_id):
+    # The turn and its pending history commit together. A fast follow-up
+    # request can safely finish the previous write before reading history.
+    rows = await db.scalars(
+        select(ChatTurn)
+        .where(
+            ChatTurn.session_id == session_id,
+            ChatTurn.response["messages"].as_string().is_not(None),
+        )
+        .order_by(ChatTurn.id)
+        .with_for_update()
+    )
+    for turn in rows:
+        payload = dict(turn.response)
+        for message in payload.pop("messages", []):
+            db.add(
+                ChatMessage(
+                    session_id=session_id,
+                    created_at=datetime.fromisoformat(message.pop("created_at")),
+                    **message,
+                )
+            )
+        turn.response = payload
+    await db.flush()
+
+
+async def persist_messages(session_id):
+    async with get_session_factory()() as db, db.begin():
+        await drain_messages(db, session_id)
+
+
 async def send_message(
     db: AsyncSession,
     session: ChatSession,
     text: str,
     action: str | None = None,
     client_message_id: str | None = None,
+    initial_cart=None,
+    background=None,
 ):
-    session = await db.scalar(
-        select(ChatSession).where(ChatSession.id == session.id).with_for_update()
-    )
+    if initial_cart is None:
+        session = await db.scalar(
+            select(ChatSession)
+            .where(ChatSession.id == session.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
     if session is None:
         raise SessionNotFound
     request_hash = hashlib.sha256(json.dumps([text, action]).encode()).hexdigest()
@@ -168,9 +230,7 @@ async def send_message(
         for kind in ("pairing", "starter", "drink"):
             offered.setdefault(kind, False)
         session.suggestions_offered = offered
-    language = (
-        (session.language or detect_language(text)) if action else detect_language(text)
-    )
+    language = (session.language or "roman_ur") if action else detect_language(text)
     settings = get_settings()
     context = ToolContext(session, db, settings)
     try:
@@ -180,8 +240,16 @@ async def send_message(
     advance = result is not None
     selected_action = None
     is_browse = False
+    if not action and result is None:
+        result = faq(text)
     if result is None:
         selected_action = action or route_message(text)
+        if (
+            not selected_action
+            and not session.pending_items
+            and session.stage in ("greeting", "browsing")
+        ):
+            selected_action = await semantic_route(text)
         result = (
             await browse(db, session, selected_action, language)
             if selected_action
@@ -190,9 +258,17 @@ async def send_message(
         is_browse = result is not None
     if result is not None and (timing := current_timing.get()) is not None:
         timing.route = "action" if action else "router"
-    current_cart = await view_cart(db, session, settings)
+    current_cart = (
+        initial_cart
+        if initial_cart is not None and not advance
+        else await view_cart(db, session, settings)
+    )
     if result is None:
         result = await guided_chat.state_answer(db, session, text, current_cart)
+        if result and (timing := current_timing.get()):
+            timing.route = "router"
+    if result is None and background is not None:
+        await drain_messages(db, session.id)
     messages = (
         await history(db, session.id, 12, include_events=True) if result is None else []
     )
@@ -234,10 +310,15 @@ async def send_message(
                 session.review_fingerprint,
             ),
         )
-        if session.pending_items and result.tools_used:
-            result = guided_chat.missing_details(
+        if session.pending_items and any(
+            call["tool"] in {"add_to_cart", "set_order_details"}
+            for call in result.tools_used
+        ):
+            guided = guided_chat.missing_details(
                 session
             ) or await guided_chat.apply_pending(context)
+            result.reply = guided.reply
+            result.quick_replies = guided.quick_replies
             current_cart = await view_cart(db, session, settings)
             advance = True
     final_cart = (
@@ -307,14 +388,29 @@ async def send_message(
     result.reply = re.sub(
         r"\bapologies\b[,!.:\s-]*", "", result.reply, flags=re.IGNORECASE
     ).strip()
-    result.reply = mask_phone_in_text(result.reply)
-    db.add(ChatMessage(session_id=session.id, role="user", content=text))
+    if (
+        session.pending_items
+        and (needed := guided_chat.missing_details(session))
+        and result.quick_replies != guided_chat.BRANCH_CHIPS
+        and re.search(
+            r"choose (?:a |your )?branch|select (?:a |your )?branch|would you like to do that now",
+            result.reply,
+            re.IGNORECASE,
+        )
+    ):
+        result.reply = needed.reply
+        result.quick_replies = needed.quick_replies
+    result.reply = mask_phone_in_text(result.reply) or "How can I help?"
+    if language == "en" and advance:
+        result.reply = guided_chat.english_reply(result.reply)
+
+    records = [ChatMessage(session_id=session.id, role="user", content=text)]
     for call in result.tools_used:
         try:
             arguments = json.loads(call.get("arguments") or "{}")
         except ValueError:
             arguments = {}
-        db.add(
+        records.append(
             ChatMessage(
                 session_id=session.id,
                 role="tool",
@@ -323,7 +419,23 @@ async def send_message(
                 tool_args=arguments,
             )
         )
-    db.add(ChatMessage(session_id=session.id, role="assistant", content=result.reply))
+    records.append(
+        ChatMessage(session_id=session.id, role="assistant", content=result.reply)
+    )
+    deferred = []
+    for record in records:
+        if background is None:
+            db.add(record)
+        else:
+            deferred.append(
+                record.model_dump(
+                    include={"created_at", "role", "content", "tool_name", "tool_args"},
+                    mode="json",
+                )
+            )
+    if background is not None:
+        client_message_id = client_message_id or str(uuid4())
+        background.add_task(persist_messages, session.id)
     session.language = language
     if session.stage not in {"review", "ordered"} or (
         session.stage == "review" and session.review_version != session.cart_version
@@ -339,7 +451,11 @@ async def send_message(
                 client_message_id=client_message_id,
                 request_hash=request_hash,
                 response=jsonable_encoder(
-                    {"result": asdict(result), "cart": final_cart}
+                    {
+                        "result": asdict(result),
+                        "cart": final_cart,
+                        **({"messages": deferred} if deferred else {}),
+                    }
                 ),
             )
         )

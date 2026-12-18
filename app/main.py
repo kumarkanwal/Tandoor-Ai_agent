@@ -10,6 +10,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
+from app.ai.router import warm_intents
 from app.api.routes.health import router as health_router
 from app.api.v1.router import router as api_v1_router
 from app.core.config import get_settings
@@ -50,6 +51,10 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         await menu_cache.refresh()
     except Exception as exc:  # noqa: BLE001 - retain SQL fallback if startup fails
         logger.warning("Menu warmup failed: %s", type(exc).__name__)
+    try:
+        await asyncio.wait_for(warm_intents(), timeout=5)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Semantic warmup unavailable: %s", type(exc).__name__)
     refresh_task = asyncio.create_task(refresh_menu_loop())
     try:
         yield
@@ -93,7 +98,14 @@ app.mount(
 @app.middleware("http")
 async def cache_widget_assets(request, call_next):
     response = await call_next(request)
-    if request.method in {"POST", "PATCH", "PUT", "DELETE"} and response.status_code < 400 and any(path in request.url.path for path in ("/menu-items", "/menu-availability", "/pairings")):
+    if (
+        request.method in {"POST", "PATCH", "PUT", "DELETE"}
+        and response.status_code < 400
+        and any(
+            path in request.url.path
+            for path in ("/menu-items", "/menu-availability", "/pairings")
+        )
+    ):
         menu_cache.invalidate()
         try:
             await menu_cache.refresh()

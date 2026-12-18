@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -80,7 +80,9 @@ async def restore(session_id: UUID, db: Database):
 @router.get("/{session_id}/messages")
 async def messages(session_id: UUID, db: Database):
     await load(db, session_id)
+    await service.drain_messages(db, session_id)
     items = await service.history(db, session_id)
+    await db.commit()
     return [
         {
             "role": item.role,
@@ -156,21 +158,34 @@ async def remove_cart_item(session_id: UUID, menu_code: str, db: Database):
 
 
 @router.post("/{session_id}/messages", dependencies=[Depends(limit_message)])
-async def message(session_id: UUID, request: MessageIn, db: Database):
+async def message(
+    session_id: UUID, request: MessageIn, db: Database, background: BackgroundTasks
+):
     started = time.perf_counter()
     timing = Timing()
     timing_token = current_timing.set(timing)
     try:
         acquire_started = time.perf_counter()
         await db.connection()
-        timing.connection_acquire_ms = round((time.perf_counter() - acquire_started) * 1000, 1)
-        session = await load(db, session_id)
-        options = {}
+        timing.connection_acquire_ms = round(
+            (time.perf_counter() - acquire_started) * 1000, 1
+        )
+        try:
+            session, initial_cart = await service.load_turn(db, session_id)
+        except service.SessionNotFound as exc:
+            raise HTTPException(404, "Session not found.") from exc
+        except service.SessionExpired as exc:
+            raise HTTPException(
+                410, "Session expired. Please start a new chat."
+            ) from exc
+        options = {"initial_cart": initial_cart, "background": background}
         if request.action:
             options["action"] = request.action
         if request.client_message_id:
             options["client_message_id"] = request.client_message_id
-        result, cart = await service.send_message(db, session, request.message, **options)
+        result, cart = await service.send_message(
+            db, session, request.message, **options
+        )
     except HTTPException:
         raise
     except Exception as exc:

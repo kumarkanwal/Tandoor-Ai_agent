@@ -151,7 +151,9 @@ async def test_assistant_failure_rolls_back_and_returns_friendly_error(
 
     app.dependency_overrides[get_session] = fake_db
     monkeypatch.setattr(
-        chat_sessions, "get_session", AsyncMock(return_value=ChatSession())
+        chat_sessions,
+        "load_turn",
+        AsyncMock(return_value=(ChatSession(), {"lines": []})),
     )
     monkeypatch.setattr(
         chat_sessions,

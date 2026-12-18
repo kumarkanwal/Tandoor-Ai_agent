@@ -49,7 +49,18 @@ async def handle(ctx: ToolContext, text: str, action: str | None) -> AgentResult
     active = flags.get("active")
     word = normalized.lower().strip(".!")
     if not action:
-        if word in {"bas itna hi", "done", "that's all"}:
+        if session.stage == "review" and word in {
+            "yes",
+            "confirm",
+            "confirm order",
+            "haan",
+            "han",
+            "yes please",
+        }:
+            action = "confirm_order"
+        elif session.stage == "review" and word in {"no", "nahi", "change"}:
+            action = "cancel_review"
+        elif word in {"bas itna hi", "done", "that's all"}:
             action = "done_adding"
         elif active and word in {"no", "nahi", "nahin", "no thanks"}:
             action = "decline_suggestion:" + active
@@ -63,6 +74,13 @@ async def handle(ctx: ToolContext, text: str, action: str | None) -> AgentResult
             party := re.fullmatch(r"(?:hum )?(\d{1,3})(?: log)?(?: hain)?", word)
         ):
             action = "set_party_size:" + party[1]
+    if (
+        action
+        and action.startswith("set_branch:")
+        and not normalize_branch_code(action.split(":", 1)[1])
+    ):
+        normalized = action.split(":", 1)[1] + " branch"
+        action = None
     if action == "new_order":
         if session.stage == "ordered":
             for key in (
@@ -86,12 +104,10 @@ async def handle(ctx: ToolContext, text: str, action: str | None) -> AgentResult
             session.cart_version += 1
         return AgentResult("Aap kya order karna chahenge?", quick_replies=CHIPS)
     if action == "track_order":
-        order = await ctx.db.scalar(
-            select(CustomerOrder)
-            .where(CustomerOrder.session_id == session.id)
-            .order_by(CustomerOrder.id.desc())
-            .limit(1)
-        )
+        query = select(CustomerOrder).where(CustomerOrder.session_id == session.id)
+        if word.startswith("track order "):
+            query = query.where(CustomerOrder.order_number == word.split()[-1].upper())
+        order = await ctx.db.scalar(query.order_by(CustomerOrder.id.desc()).limit(1))
         return AgentResult(
             f"{order.order_number} · {order.status}" if order else "No order yet."
         )
@@ -144,12 +160,32 @@ async def handle(ctx: ToolContext, text: str, action: str | None) -> AgentResult
         action = "add_item:" + flags["code"]
     if action and action.startswith(("accept_", "decline_suggestion:")):
         return AgentResult("Please choose a current suggestion.")
+    if (
+        not action
+        and flags.get("address")
+        and "," not in normalized
+        and (session.delivery_address or session.landmark)
+    ):
+        if session.delivery_address:
+            await set_customer_details(ctx, landmark=normalized)
+        else:
+            await set_customer_details(ctx, delivery_address=normalized)
+        session.suggestions_offered = {**flags, "address": False}
+        return AgentResult("")
     if not action and flags.get("address") and "," in normalized:
         address, landmark = normalized.rsplit(",", 1)
         await set_customer_details(
             ctx, delivery_address=address.strip(), landmark=landmark.strip()
         )
         session.suggestions_offered = {**flags, "address": False}
+        return AgentResult("")
+    if (
+        not action
+        and session.draft_name
+        and not session.draft_phone
+        and re.fullmatch(r"(?:\+92|0)3[\d -]{9,13}", normalized)
+    ):
+        await set_customer_details(ctx, phone=normalized)
         return AgentResult("")
     if not action and (
         details := re.fullmatch(
@@ -399,12 +435,57 @@ async def guide(ctx, result, cart, advance):
         ask(question, chips)
         return
     if not session.customer_id:
-        ask("Order ke liye naam aur number bata dein.", CHECKOUT)
+        question = "Order ke liye naam aur number bata dein."
+        if session.draft_name:
+            question = "Phone number bata dein."
+        elif session.draft_phone:
+            question = "Naam bata dein."
+        ask(question, CHECKOUT)
     elif session.order_type == "delivery" and not (
         session.delivery_address and session.landmark
     ):
         session.suggestions_offered = {**flags, "address": True}
-        ask("Delivery address aur koi landmark? Comma se alag likhein.", [])
+        question = "Delivery address aur koi landmark? Comma se alag likhein."
+        if session.delivery_address:
+            question = "Koi landmark bata dein."
+        elif session.landmark:
+            question = "Delivery address bata dein."
+        ask(question, [])
     else:
         result.review = await orders.review_order(ctx.db, session, ctx.settings)
         result.quick_replies = REVIEW
+
+
+def english_reply(reply):
+    # Keep dish names, branch names and server-calculated totals intact.
+    phrases = {
+        "Zaroor! Pehle bata dein, dine-in, takeaway ya delivery?": "Of course! Dine-in, takeaway or delivery?",
+        "Kaunsi branch?": "Which branch?",
+        "Aap kitne log hain?": "How many guests?",
+        "Aap sab ek hi dish share karenge ya har koi kuch alag lega?": "Will you share or order separately?",
+        "Pani ya koi drink?": "Water or another drink?",
+        "Order ke liye naam aur number bata dein.": "What name and phone number should I use?",
+        "Naam bata dein.": "What name should I use?",
+        "Phone number bata dein.": "What phone number should I use?",
+        "Delivery address aur koi landmark? Comma se alag likhein.": "What is the delivery address and a nearby landmark? Separate them with a comma.",
+        "Koi landmark bata dein.": "What is a nearby landmark?",
+        "Delivery address bata dein.": "What is your delivery address?",
+        "Shukriya! Aap kya order karna chahenge?": "Thanks! What would you like to order?",
+        "Kya change karna hai?": "What would you like to change?",
+        "Kitne log? 1–100 mein number likhein.": "How many guests? Enter a number from 1 to 100.",
+        " add ho gaya!": " added!",
+        "Yeh item is branch mein available nahi hai.": "That item is unavailable at this branch.",
+        "Kuch items available nahi hain.": "Some items are unavailable.",
+    }
+    for original, translated in phrases.items():
+        reply = reply.replace(original, translated)
+    reply = re.sub(
+        r"Hamare customers (.*?) ke saath (.*?) bohat enjoy karte hain. Add kar doon\?",
+        r"Guests enjoy \2 with \1. Would you like to add it?",
+        reply,
+    )
+    return re.sub(
+        r"Khane se pehle kuch try karenge\? Hamare (.*?) famous hain, (\d+) minute mein table par.",
+        r"Would you like \1 as a starter? It takes \2 minutes.",
+        reply,
+    )

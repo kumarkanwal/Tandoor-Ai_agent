@@ -1,10 +1,14 @@
 """Conservative rules for stateless menu discovery."""
 
+import math
 import re
+from functools import lru_cache
 
 from sqlalchemy import or_, select
 
 from app.ai.agent import AgentResult
+from app.ai.document_builder import _profile_documents
+from app.ai.embeddings import embed_query, embed_texts
 from app.ai.tools.session_tools import available, describe
 from app.models import MenuItem
 from app.services import menu_cache
@@ -133,3 +137,86 @@ async def browse(db, session, action: str, language: str) -> AgentResult | None:
         suggested_items=[describe(item) for item in items],
         quick_replies=[chip for chip in CHIPS if chip["action"] != action],
     )
+
+
+EXAMPLES = {
+    "browse_featured": "What dishes do people love the most here?",
+    "browse_spicy": "Something fiery with lots of chilli heat",
+    "browse_veg": "Show meatless plant based food",
+    "browse_desserts": "I'd love something sugary after my meal",
+    "browse_drinks": "What can I sip with my meal?",
+    "browse_rice": "Show me your basmati dishes",
+    "browse_bbq": "Show me charcoal grilled meat",
+    "browse_menu": "What can I eat here?",
+}
+_vectors = {}
+
+
+async def warm_intents():
+    global _vectors
+    vectors = await embed_texts(list(EXAMPLES.values()), "search_query")
+    _vectors = dict(zip(EXAMPLES, vectors, strict=True))
+
+
+def cosine(a, b):
+    norm = math.hypot(*a) * math.hypot(*b)
+    return sum(x * y for x, y in zip(a, b, strict=True)) / norm if norm else 0
+
+
+async def semantic_route(text):
+    if not _vectors or len(text) > 90 or not re.fullmatch(r"[a-zA-Z '?!.]+", text):
+        return None
+    if not re.search(
+        r"\b(eat|food|dishes|meal|something|craving|recommend|khaana|khana|suggest|show)\b",
+        text,
+        re.IGNORECASE,
+    ):
+        return None
+    if re.search(
+        r"\b(add|order|cancel|confirm|branch|deliver\w*|table|allerg\w*|without|not|no|and|or|cart|price|cost|phone|address|pechs|gulshan|spicy|rice|veg|menu|famous)\b",
+        text,
+        re.IGNORECASE,
+    ):
+        return None
+    try:
+        query = await embed_query(text)
+        ranked = sorted(
+            ((cosine(query, v), k) for k, v in _vectors.items()), reverse=True
+        )
+    except Exception:  # noqa: BLE001 - optional shortcut, preserve free text
+        return None
+    score, intent = ranked[0]
+    return intent if score >= 0.77 and score - ranked[1][0] >= 0.06 else None
+
+
+@lru_cache(maxsize=1)
+def faq_cache():
+    return {
+        key.strip(): value.strip()
+        for section in _profile_documents()
+        if "Quick reference" in section.title
+        for line in section.content.splitlines()
+        if "|" in line
+        for key, value in [line.split("|", 1)]
+        if key.strip()
+        in {"Branches / hours", "Payment options", "Ordering channels", "Fulfillment"}
+    }
+
+
+def faq(text):
+    question = text.casefold().strip(" ?!.")
+    for pattern, key in (
+        (
+            r"(?:what are your |opening |business |restaurant )?hours|when (?:are you open|do you close)",
+            "Branches / hours",
+        ),
+        (
+            r"(?:what are your )?payment (?:methods|options)|how can i pay",
+            "Payment options",
+        ),
+        (r"how can i order|ordering channels", "Ordering channels"),
+        (r"what order types do you offer|fulfillment options", "Fulfillment"),
+    ):
+        if re.fullmatch(pattern, question) and (answer := faq_cache().get(key)):
+            return AgentResult(f"{key} · {answer}", quick_replies=CHIPS)
+    return None

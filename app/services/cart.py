@@ -97,6 +97,10 @@ async def view_cart(db: AsyncSession, session: ChatSession, settings: Settings) 
             .order_by(CartItem.id)
         )
     ).all()
+    return cart_snapshot(rows, session, settings)
+
+
+def cart_snapshot(rows, session, settings):
     lines = [
         {
             "menu_item_id": item.id,

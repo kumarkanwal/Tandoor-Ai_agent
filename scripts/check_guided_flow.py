@@ -5,6 +5,8 @@ import sys
 from unittest.mock import patch
 from uuid import uuid4
 
+from fastapi import BackgroundTasks
+
 from app.api.v1.routes.chat_sessions import MessageIn, create, message
 from app.database.engine import dispose_engine
 from app.database.session import get_session_factory
@@ -25,11 +27,14 @@ async def exercise():
         if action and not action.startswith("add_item:"):
             text = next(c["label"] for c in chips if c["action"] == action)
         async with factory() as db:
+            tasks = BackgroundTasks()
             data = await message(
                 sid,
                 MessageIn(message=text, action=action, client_message_id=str(uuid4())),
                 db,
+                tasks,
             )
+            await tasks()
         chips = data["quick_replies"]
         print(
             text if "0300" not in text else "[demo name and phone]",
@@ -43,6 +48,9 @@ async def exercise():
 
     await menu_cache.refresh()
     if "benchmark" in sys.argv:
+        from app.ai.router import warm_intents
+
+        await warm_intents()
         for _ in range(5):
             sid, chips = await start()
             await turn("", "browse_featured")

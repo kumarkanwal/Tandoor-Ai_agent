@@ -39,8 +39,6 @@ def get_engine() -> AsyncEngine:
     url = url.set(query=query)
 
     connect_args = {"ssl": "require"}
-    if "-pooler" in (url.host or ""):
-        connect_args.update({"statement_cache_size": 0, "prepared_statement_cache_size": 0})
     engine = create_async_engine(
         url,
         pool_size=5,
