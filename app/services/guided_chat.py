@@ -20,6 +20,7 @@ from app.ai.tools.session_tools import (
 from app.models import Branch, CustomerOrder, MenuItem
 from app.services import cart_edits, menu_cache, orders
 from app.services.cart import CartError, change_cart
+from app.services.menu_names import clean_selection, parse_addition
 
 ORDER_CHIPS = [
     {"label": "🍽️ Dine-in", "action": "set_order_type:dine_in"},
@@ -121,10 +122,7 @@ async def handle(
     ):
         normalized = action.split(":", 1)[1] + " branch"
         action = None
-    if not action and (
-        addition := re.fullmatch(r"(.+?) (?:bhi )?add (?:kar do|karo|kar dein)", word)
-    ):
-        normalized = "Add 1 " + addition[1]
+    addition = parse_addition(text) if not action else None
     if not action and flags.get("edit_request") and menu_cache.snapshot:
         options = {
             i.menu_code: i.name
@@ -155,7 +153,7 @@ async def handle(
     ):
         _, code, qty = action.split(":")
         request = ("set", code, int(qty), "")
-    elif not action and cart and not normalized.lower().startswith("add "):
+    elif not action and cart and not addition:
         request = cart_edits.parse(text)
     if request:
         return await cart_edits.edit(ctx, request, cart, change_cart)
@@ -326,14 +324,13 @@ async def handle(
     normalized = re.sub(
         r"^select\s+(?=.+ branch$)", "", normalized, flags=re.IGNORECASE
     )
-    add = re.fullmatch(r"add\s+(\d+)\s+(.+)", normalized, re.IGNORECASE)
     selection = (
         action.split(":", 1)[1]
         if action and action.startswith("add_item:")
-        else (add.group(2).strip() if add else None)
+        else (addition[0] if addition else None)
     )
     if selection:
-        quantity = 1 if action and action.startswith("add_item:") else int(add.group(1))
+        quantity = 1 if action and action.startswith("add_item:") else addition[1]
         if not 1 <= quantity <= 20:
             return AgentResult(reply="Please choose a quantity from 1 to 20.")
         if active:
@@ -388,12 +385,18 @@ async def apply_pending(ctx):
     if session.pending_items:
         added, remaining = [], []
         for entry in session.pending_items:
+            name, explicit_quantity = clean_selection(entry["item"])
+            quantity = (
+                explicit_quantity
+                if explicit_quantity is not None
+                else entry["quantity"]
+            )
             try:
                 result = await change_cart(
                     ctx.db,
                     session,
-                    entry["item"],
-                    entry["quantity"],
+                    name,
+                    quantity,
                     entry.get("note"),
                     "add",
                 )

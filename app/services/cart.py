@@ -2,11 +2,11 @@
 
 from dataclasses import asdict
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
-from app.models import CartItem, ChatSession, MenuAvailability, MenuItem
+from app.models import CartItem, ChatSession, MenuAlias, MenuAvailability, MenuItem
 from app.services.billing import BillLine, calculate_bill
 
 
@@ -17,9 +17,16 @@ class CartError(ValueError):
 async def resolve_item(
     db: AsyncSession, name: str, branch_id: int | None = None, active_only: bool = True
 ) -> MenuItem:
-    query = select(MenuItem).where(
-        (MenuItem.name.ilike(f"%{name}%") | MenuItem.menu_code.ilike(f"%{name}%")),
+    name = name.strip()
+    aliases = select(MenuAlias.menu_code).where(
+        func.lower(MenuAlias.phrase) == name.casefold()
     )
+    matches = (
+        MenuItem.name.ilike(f"%{name}%")
+        | MenuItem.menu_code.ilike(f"%{name}%")
+        | MenuItem.menu_code.in_(aliases)
+    )
+    query = select(MenuItem).where(matches)
     if active_only:
         query = query.where(MenuItem.is_active.is_(True))
     if branch_id is not None:
@@ -43,10 +50,7 @@ async def resolve_item(
             select(MenuItem)
             .where(
                 MenuItem.is_active.is_(True),
-                (
-                    MenuItem.name.ilike(f"%{name}%")
-                    | MenuItem.menu_code.ilike(f"%{name}%")
-                ),
+                matches,
             )
             .limit(1)
         )

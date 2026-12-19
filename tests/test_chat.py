@@ -203,7 +203,7 @@ async def test_roman_dine_in_regression(fake_cohere, monkeypatch):
                 setattr(session, k, v)
 
     async def change(db, session, item, quantity, note, mode):
-        dish = next(i for i in items if item in (i.menu_code, i.name.lower()))
+        dish = next(i for i in items if item.casefold() in (i.menu_code.casefold(), i.name.casefold()))
         line = next(
             (l for l in cart["lines"] if l["menu_code"] == dish.menu_code), None
         )
