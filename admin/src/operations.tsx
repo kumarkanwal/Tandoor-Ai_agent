@@ -218,7 +218,11 @@ export function Overview({ branch, branchName, user }: PageProps) {
           )}
         </Panel>
         <Panel title="Orders by type" subtitle="Last 7 days">
-          {week.data?.by_type?.length ? (
+          {week.isLoading ? (
+            <Loading />
+          ) : week.error ? (
+            <ErrorBox error={week.error} />
+          ) : week.data?.by_type?.length ? (
             <TypeChart data={week.data.by_type} />
           ) : (
             <Empty title="No orders yet" text="Order types will appear here." />
@@ -235,7 +239,11 @@ export function Overview({ branch, branchName, user }: PageProps) {
             </Button>
           }
         >
-          {orders.data?.length ? (
+          {orders.isLoading ? (
+            <Loading />
+          ) : orders.error ? (
+            <ErrorBox error={orders.error} />
+          ) : orders.data?.length ? (
             <DataTable
               rows={orders.data}
               onRow={(o) =>
@@ -280,6 +288,8 @@ export function Overview({ branch, branchName, user }: PageProps) {
             </Button>
           }
         >
+          {tickets.isLoading && <Loading />}
+          {tickets.error && <ErrorBox error={tickets.error} />}
           {tickets.data
             ?.filter((t) => t.status === "open")
             .slice(0, 4)
@@ -295,13 +305,17 @@ export function Overview({ branch, branchName, user }: PageProps) {
                 <Badge tone="orange">Open</Badge>
               </div>
             ))}
-          {!tickets.data?.some((t) => t.status === "open") && (
+          {tickets.isSuccess && !tickets.data.some((t) => t.status === "open") && (
             <Empty title="All caught up" text="There are no open tickets." />
           )}
         </Panel>
       </div>
       <Panel title="Top dishes" subtitle="By quantity · last 7 days">
-        {week.data?.top_quantity?.length ? (
+        {week.isLoading ? (
+          <Loading />
+        ) : week.error ? (
+          <ErrorBox error={week.error} />
+        ) : week.data?.top_quantity?.length ? (
           <TopChart data={week.data.top_quantity} />
         ) : (
           <Empty title="No dish sales yet" />

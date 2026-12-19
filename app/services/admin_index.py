@@ -8,9 +8,17 @@ from sqlalchemy import select
 from app.ai.document_builder import _menu_documents
 from app.ai.embeddings import embed_texts
 from app.database.session import get_session_factory
-from app.models import RestaurantDocument
+from app.models import MenuItem, RestaurantDocument
 
 logger = logging.getLogger(__name__)
+
+
+async def queue_items(db, background, ids):
+    codes = await db.scalars(
+        select(MenuItem.menu_code).where(MenuItem.id.in_(set(ids)))
+    )
+    for code in codes:
+        background.add_task(reindex, code)
 
 
 async def reindex(code):

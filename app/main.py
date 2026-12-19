@@ -108,7 +108,7 @@ async def cache_widget_assets(request, call_next):
         and response.status_code < 400
         and any(
             path in request.url.path
-            for path in ("/menu-items", "/menu-availability", "/pairings")
+            for path in ("/menu-items", "/menu-availability", "/pairings", "/menu-pairings")
         )
     ):
         menu_cache.invalidate()

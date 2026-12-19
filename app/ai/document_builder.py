@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.profile_reader import read_profile_sections
-from app.models import Branch, MenuAvailability, MenuItem
+from app.models import Branch, MenuAvailability, MenuItem, MenuPairing
 
 PROFILE_PATH = (
     Path(__file__).resolve().parents[2]
@@ -29,18 +29,33 @@ class DocumentDraft:
 
 async def _menu_documents(session: AsyncSession) -> list[DocumentDraft]:
     rows = await session.execute(
-        select(MenuAvailability.menu_item_id, Branch.name, MenuAvailability.is_available)
-        .join(Branch, Branch.id == MenuAvailability.branch_id)
+        select(
+            MenuAvailability.menu_item_id, Branch.name, MenuAvailability.is_available
+        ).join(Branch, Branch.id == MenuAvailability.branch_id)
     )
     availability: dict[int, list[str]] = {}
     for menu_item_id, branch_name, is_available in rows:
-        status = {True: "available", False: "not available"}.get(is_available, "unknown")
+        status = {True: "available", False: "not available"}.get(
+            is_available, "unknown"
+        )
         availability.setdefault(menu_item_id, []).append(f"{branch_name}: {status}")
+
+    pair_rows = await session.execute(
+        select(MenuPairing.menu_item_id, MenuItem.name)
+        .join(MenuItem, MenuItem.id == MenuPairing.paired_item_id)
+        .where(MenuItem.is_active.is_(True))
+        .order_by(MenuPairing.priority, MenuPairing.id)
+    )
+    pairings: dict[int, list[str]] = {}
+    for item_id, name in pair_rows:
+        pairings.setdefault(item_id, []).append(name)
 
     items = await session.scalars(select(MenuItem).where(MenuItem.is_active.is_(True)))
     drafts = []
     for item in items:
-        price = f"PKR {item.price_pkr:,.0f}" if item.price_pkr is not None else "not set"
+        price = (
+            f"PKR {item.price_pkr:,.0f}" if item.price_pkr is not None else "not set"
+        )
         content = "\n".join(
             [
                 f"Menu item: {item.name} ({item.menu_code})",
@@ -54,6 +69,7 @@ async def _menu_documents(session: AsyncSession) -> list[DocumentDraft]:
                 f"Vegetarian: {'yes' if item.is_vegetarian else 'no'}",
                 f"Featured: {'yes' if item.is_featured else 'no'}",
                 f"Branch availability: {', '.join(availability.get(item.id, [])) or 'unknown'}",
+                f"Suggested pairings: {', '.join(pairings.get(item.id, [])) or 'none'}",
             ]
         )
         drafts.append(

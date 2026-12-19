@@ -15,15 +15,10 @@ async def staff(request: Request, db: DB):
 
 async def legacy_admin(request: Request, db: DB):
     actor = await auth.authenticate(db, request, allow_key=True)
-    # Legacy endpoints have no branch filters. Scoped staff use the panel endpoints.
-    auth.authorize(actor, {"owner", "manager"})
-    if actor.branch_id is not None:
-        from fastapi import HTTPException
-
-        raise HTTPException(403, "Use the branch-scoped panel endpoints.")
+    auth.authorize(actor, {"owner", "manager", "kitchen"})
     yield actor
-    if request.method in {"POST","PATCH","PUT","DELETE"}:
-        auth.audit(db,actor,request.method,"legacy_admin",request.url.path)
+    if request.method in {"POST", "PATCH", "PUT", "DELETE"}:
+        auth.audit(db, actor, request.method, "legacy_admin", request.url.path)
         await db.commit()
 
 

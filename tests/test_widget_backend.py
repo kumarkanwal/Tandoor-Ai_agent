@@ -68,8 +68,10 @@ async def test_admin_upload_requires_key_and_saves_validated_image(
         lambda: SimpleNamespace(admin_api_key=SecretStr("secret")),
     )
     monkeypatch.setattr(menu_images, "ROOT", tmp_path)
+    monkeypatch.setattr("app.services.admin_index.reindex", AsyncMock())
     item = MenuItem(id=7, menu_code="MENU007", name="Test")
     db = AsyncMock()
+    db.add = Mock()
     db.get.return_value = item
 
     async def fake_db():

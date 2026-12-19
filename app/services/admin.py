@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import (
     Branch,
     ChatMessage,
+    ChatSession,
     CustomerOrder,
     MenuPairing,
     OrderItem,
@@ -27,8 +28,16 @@ async def list_orders(
     day: date | None,
     limit: int,
     offset: int,
+    branch_id: int | None = None,
+    kitchen: bool = False,
 ):
     stmt = select(CustomerOrder)
+    if branch_id is not None:
+        stmt = stmt.where(CustomerOrder.branch_id == branch_id)
+    if kitchen:
+        stmt = stmt.where(
+            CustomerOrder.status.in_(["placed", "accepted", "preparing", "ready"])
+        )
     if branch:
         stmt = stmt.join(Branch, Branch.id == CustomerOrder.branch_id).where(
             (Branch.branch_code.ilike(f"%{branch}%"))
@@ -83,8 +92,18 @@ async def update_status(db: AsyncSession, order_id: int, status: str, note: str 
     return order
 
 
-async def list_tickets(db: AsyncSession, status: str | None, limit: int, offset: int):
+async def list_tickets(
+    db: AsyncSession,
+    status: str | None,
+    limit: int,
+    offset: int,
+    branch_id: int | None = None,
+):
     stmt = select(SupportTicket)
+    if branch_id is not None:
+        stmt = stmt.join(ChatSession, ChatSession.id == SupportTicket.session_id).where(
+            ChatSession.branch_id == branch_id
+        )
     if status:
         stmt = stmt.where(SupportTicket.status == status)
     return list(

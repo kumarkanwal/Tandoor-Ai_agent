@@ -187,9 +187,16 @@ async def orders(
             )
         )
     q = (
-        q.order_by(CustomerOrder.is_demo.asc(), CustomerOrder.id.desc())
+        q.order_by(
+            CustomerOrder.is_demo.asc(),
+            func.coalesce(CustomerOrder.placed_at, CustomerOrder.created_at).desc(),
+            CustomerOrder.id.desc(),
+        )
         if live
-        else q.order_by(CustomerOrder.id.desc())
+        else q.order_by(
+            func.coalesce(CustomerOrder.placed_at, CustomerOrder.created_at).desc(),
+            CustomerOrder.id.desc(),
+        )
     )
     rows = list(await db.scalars(q.limit(limit)))
     return [kitchen_order(o) for o in rows] if actor.role == "kitchen" else rows
@@ -440,7 +447,7 @@ class PairBody(BaseModel):
 
 
 @router.post("/pairings")
-async def pair(body: PairBody, db: DB, actor: Staff):
+async def pair(body: PairBody, db: DB, actor: Staff, background: BackgroundTasks):
     scoped(actor)
     if actor.branch_id is not None:
         raise HTTPException(403, "Global pairings require an all-branch account.")
@@ -462,21 +469,24 @@ async def pair(body: PairBody, db: DB, actor: Staff):
     db.add(row)
     await db.flush()
     await changed(db, actor, "create", "pairing", row.id)
+    await admin_index.queue_items(db, background, [row.menu_item_id])
     menu_cache.invalidate()
     await menu_cache.refresh()
     return row
 
 
 @router.delete("/pairings/{id}")
-async def unpair(id: int, db: DB, actor: Staff):
+async def unpair(id: int, db: DB, actor: Staff, background: BackgroundTasks):
     scoped(actor)
     if actor.branch_id is not None:
         raise HTTPException(403, "Global pairings require an all-branch account.")
     row = await db.get(MenuPairing, id)
     if not row:
         raise HTTPException(404, "Pairing not found.")
+    source = row.menu_item_id
     await db.delete(row)
     await changed(db, actor, "delete", "pairing", id)
+    await admin_index.queue_items(db, background, [source])
     menu_cache.invalidate()
     await menu_cache.refresh()
     return {"ok": True}
@@ -886,7 +896,9 @@ async def assignees(db: DB, actor: Staff):
 
 
 @router.put("/pairings/{id}")
-async def edit_pairing(id: int, body: PairBody, db: DB, actor: Staff):
+async def edit_pairing(
+    id: int, body: PairBody, db: DB, actor: Staff, background: BackgroundTasks
+):
     scoped(actor)
     if actor.branch_id is not None:
         raise HTTPException(403, "Global pairings require an all-branch account.")
@@ -908,9 +920,11 @@ async def edit_pairing(id: int, body: PairBody, db: DB, actor: Staff):
     )
     if duplicate:
         raise HTTPException(409, "Pairing already exists.")
+    old_source = row.menu_item_id
     for k, v in body.model_dump().items():
         setattr(row, k, v)
     await changed(db, actor, "update", "pairing", id)
+    await admin_index.queue_items(db, background, [old_source, row.menu_item_id])
     menu_cache.invalidate()
     await menu_cache.refresh()
     return row
