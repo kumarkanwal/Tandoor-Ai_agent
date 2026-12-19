@@ -45,7 +45,7 @@ runs the test suite. The backend must allow the demo origin in `ALLOWED_ORIGINS`
 
 ```html
 <script
-  src="http://localhost:8000/widget/urban-tandoor-widget.js"
+  src="http://localhost:8000/widget/urban-tandoor-widget.js?v=waiter-20261219"
   data-api-base="http://localhost:8000"
   defer
 ></script>

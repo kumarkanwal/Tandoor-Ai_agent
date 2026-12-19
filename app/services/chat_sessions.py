@@ -373,7 +373,7 @@ async def send_message(
         else await view_cart(db, session, settings)
     )
     try:
-        if subject is None:
+        if subject is None and not is_browse:
             await guided_chat.guide(
                 context, result, final_cart, advance or bool(result.tools_used)
             )
@@ -418,7 +418,15 @@ async def send_message(
             }
             for code in codes
             if (item := items.get(code)) is not None
-        ][: (None if selected_action in ("browse_menu", "browse_rice") else 6)]
+        ][
+            : (
+                8
+                if selected_action and selected_action.startswith("browse_category:")
+                else None
+                if selected_action == "browse_rice"
+                else 6
+            )
+        ]
     if result.review and "confirmation_token" in result.review:
         review_cart = result.review["cart"]
         bill = review_cart["bill"]
@@ -472,6 +480,17 @@ async def send_message(
             result.reply = f"Your order {number} is placed. Please {'pay cash on delivery' if cod else 'pay at the counter'}."
         else:
             result.reply = f"Aap ka order {number} ho gaya. {'Delivery par cash' if cod else 'Counter par'} ada karein."
+    if (session.suggestions_offered or {}).get(
+        "bundle_edit_offer"
+    ) and result.reply.startswith("✅"):
+        result.quick_replies = [
+            *result.quick_replies,
+            {"label": "✏️ Quantity badlein", "action": "waiter_change:bundle"},
+        ]
+        session.suggestions_offered = {
+            **session.suggestions_offered,
+            "bundle_edit_offer": False,
+        }
     if token:
         result.reply = result.reply.replace(token, "[hidden]")
     result.reply = re.sub(
@@ -497,8 +516,11 @@ async def send_message(
     if not getattr(result, "receipt", None) and not allow_money:
         result.reply = chat_pricing.message_without_money(result.reply, language)
     result.quick_replies = [
-        chip for chip in result.quick_replies
-        if not chat_pricing.contains_money(chip["label"] if isinstance(chip, dict) else chip)
+        chip
+        for chip in result.quick_replies
+        if not chat_pricing.contains_money(
+            chip["label"] if isinstance(chip, dict) else chip
+        )
     ]
     result.reply = re.sub(
         r"\b(?:PKR|Rs\.?)\s*(\d+(?:,\d{3})*(?:\.\d+)?)",

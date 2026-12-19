@@ -184,9 +184,12 @@ async def test_chip_checkout_never_needs_agent(monkeypatch):
         "set_branch:UTG-KHI-001",
         "set_party_size:2",
         "share_mode:share",
+        "decline_suggestion:serving",
         "accept_pairing",
+        "waiter_qty:2:1",
         "decline_suggestion:starter",
         "decline_suggestion:drink",
+        "decline_suggestion:dessert",
         "done_adding",
         None,
         "confirm_order",
@@ -195,16 +198,25 @@ async def test_chip_checkout_never_needs_agent(monkeypatch):
             assert result.suggested_items[0]["name"] == "Karahi"
             text = "Add 1 Karahi"
         elif action:
-            text = next(chip["label"] for chip in chips if chip["action"] == action)
+            text = next(
+                (chip["label"] for chip in chips if chip["action"] == action), None
+            )
+            assert text is not None, (action, chips, result.reply)
         else:
             text = "Demo Guest, 03009998765"
-        result, _ = await chat_sessions.send_message(db, session, text, action)
+        result, _ = await chat_sessions.send_message(
+            db, session, text, action, initial_cart=cart
+        )
         if action is None:
             assert result.receipt["bill"]["total"] == 230
             assert "confirmation_token" not in result.receipt
             assert "Karahi" in result.reply and "\nTotal: Rs 230" in result.reply
         chips = result.quick_replies
-        assert chips and result.reply
+        assert result.reply
+        if action != "done_adding":
+            assert chips
+        else:
+            assert "naam aur number" in result.reply
     assert [item["name"] for item in cart["lines"]] == ["Karahi", "Naan"]
     assert result.order["status"] == "placed"
     assert chips == guided_chat.PLACED

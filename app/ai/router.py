@@ -46,7 +46,97 @@ def route_message(text: str) -> str | None:
     return matches[0] if len(matches) == 1 else None
 
 
+CATEGORIES = {
+    "pakistani": "Pakistani",
+    "bbq": "BBQ",
+    "fast-food": "Fast Food",
+    "pizza-italian": "Pizza & Italian",
+    "chinese": "Chinese",
+    "breakfast": "Breakfast",
+    "desserts": "Desserts",
+    "drinks": "Drinks",
+    "sides": "Sides",
+}
+
+
+def category_key(item):
+    if item.course in {"side", "bread"}:
+        return "sides"
+    if item.course == "drink":
+        return "drinks"
+    if item.course == "dessert":
+        return "desserts"
+    category = (item.category or "").casefold()
+    if category in {"sides", "bread"}:
+        return "sides"
+    if category in {"beverages", "drinks"}:
+        return "drinks"
+    if category == "desserts":
+        return "desserts"
+    for key, terms in {
+        "pakistani": ("pakistani",),
+        "bbq": ("bbq",),
+        "fast-food": ("fast food",),
+        "pizza-italian": ("pizza", "italian"),
+        "chinese": ("chinese", "continental"),
+        "breakfast": ("breakfast",),
+    }.items():
+        if any(term in category for term in terms):
+            return key
+    return None
+
+
+async def browse_category(db, session, action, language):
+    match = re.fullmatch(r"browse_category:([a-z-]+):(\d+)", action)
+    if not match or match[1] not in CATEGORIES:
+        return None
+    key, offset = match[1], int(match[2])
+    if offset > 10000:
+        return None
+    items = (
+        menu_cache.snapshot.for_branch(session.branch_id)
+        if menu_cache.snapshot is not None
+        else list(
+            (await db.scalars(available(select(MenuItem), session.branch_id))).all()
+        )
+    )
+    items = sorted(
+        (i for i in items if category_key(i) == key), key=lambda i: i.menu_code
+    )
+    page = items[offset : offset + 8]
+    chips = []
+    if offset + 8 < len(items):
+        chips.append(
+            {
+                "label": "Aur dikhao" if language != "en" else "Show more",
+                "action": f"browse_category:{key}:{offset + 8}",
+            }
+        )
+    chips.append({"label": "Categories", "action": "browse_menu"})
+    return AgentResult(
+        ("Yeh options dekhein 👇" if language != "en" else "Here are some options:")
+        if page
+        else (
+            "Filhal koi option available nahi hai."
+            if language != "en"
+            else "No options available right now."
+        ),
+        suggested_items=[describe(i) for i in page],
+        quick_replies=chips,
+    )
+
+
 async def browse(db, session, action: str, language: str) -> AgentResult | None:
+    if action == "browse_menu":
+        return AgentResult(
+            "Categories chunein 👇" if language != "en" else "Choose a category 👇",
+            quick_replies=[
+                {"label": label, "action": "browse_category:" + key + ":0"}
+                for key, label in CATEGORIES.items()
+            ],
+        )
+    if action.startswith("browse_category:"):
+        return await browse_category(db, session, action, language)
     if action not in {chip["action"] for chip in CHIPS} | {
         "browse_bbq",
         "browse_veg",

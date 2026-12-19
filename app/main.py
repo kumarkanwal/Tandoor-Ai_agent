@@ -136,7 +136,7 @@ def widget_bundle():
     return FileResponse(
         path,
         media_type="application/javascript",
-        headers={"Cache-Control": "public, max-age=86400"},
+        headers={"Cache-Control": "no-cache, must-revalidate"},
     )
 
 

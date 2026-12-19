@@ -18,8 +18,8 @@ from app.ai.tools.session_tools import (
     set_order_details,
 )
 from app.models import Branch, CustomerOrder, MenuItem
-from app.services import cart_edits, menu_cache, orders
-from app.services.cart import CartError, change_cart
+from app.services import cart_edits, menu_cache, orders, waiter
+from app.services.cart import CartError, change_cart, view_cart
 from app.services.menu_names import clean_selection, parse_addition
 
 ORDER_CHIPS = [
@@ -54,12 +54,30 @@ async def handle(
     word = normalized.lower().strip(".!")
     en = session.language == "en"
     if (
+        handled := await waiter.reply(ctx, text, action, cart, change_cart)
+    ) is not None:
+        return handled
+    if (
+        not action
+        and (handled := await waiter.drink_selections(ctx, text, cart, change_cart))
+        is not None
+    ):
+        return handled
+    if (
         not action
         and re.search(r"\b(kon|kaun|who)\b.*\b(khata|khaye|eats|would)\b", word)
         and "naan" in word
     ):
-        session.suggestions_offered = {**flags, "active": None, "pairing": False}
         reply = "Okay, no naan 👍" if en else "Theek hai, naan nahi 👍"
+        if active == "side_bundle" and (cart or {}).get("lines"):
+            main = next((l for l in cart["lines"] if l.get("course") == "main"), None)
+            if main:
+                bundle = waiter.bundle_prompt(
+                    ctx, main, [{"code": "SIDE-RAITA"}, {"code": "SIDE-SALAD"}]
+                )
+                bundle.reply = reply + " " + bundle.reply
+                return bundle
+        session.suggestions_offered = {**flags, "active": None, "pairing": False}
         if active == "pairing" and flags.get("code") == "MENU045":
             reply += (
                 " Would you like raita or salad with biryani?"
@@ -215,11 +233,42 @@ async def handle(
             "starter": False,
             "drink": False,
             "done": True,
+            "quantity_request": None,
         }
+        cart = (
+            cart if cart is not None else await view_cart(ctx.db, session, ctx.settings)
+        )
+        if missing := missing_details(session):
+            return missing
+        if not cart["lines"]:
+            return AgentResult("Kya order karenge?", quick_replies=CHIPS)
+        if not session.customer_id:
+            session.suggestions_offered = {
+                **session.suggestions_offered,
+                "contact_asked": True,
+            }
+            question = "Order ke liye apna naam aur number bata dein."
+            if session.draft_name:
+                question = "Phone number bata dein."
+            elif session.draft_phone:
+                question = "Naam bata dein."
+            return AgentResult(question)
+        if session.order_type == "delivery" and not (
+            session.delivery_address and session.landmark
+        ):
+            session.suggestions_offered = {
+                **session.suggestions_offered,
+                "address": True,
+            }
+            return AgentResult(
+                "Delivery address aur koi landmark? Comma se alag likhein."
+            )
+        if session.order_type == "dine_in" and not session.party_size:
+            return AgentResult("Aap kitne log hain?", quick_replies=PARTY)
         return AgentResult(
-            ("Okay 👍" if en else "Theek hai 👍")
-            if flags.get("contact_asked") and not session.customer_id
-            else ""
+            "",
+            review=await orders.review_order(ctx.db, session, ctx.settings),
+            quick_replies=REVIEW,
         )
     if action and action.startswith("set_party_size:"):
         n = action.split(":")[1]
@@ -331,6 +380,11 @@ async def handle(
     )
     if selection:
         quantity = 1 if action and action.startswith("add_item:") else addition[1]
+        explicit = not action and clean_selection(text)[1] is not None
+        if (
+            prompt := await waiter.before_add(ctx, selection, quantity, cart, explicit)
+        ) is not None:
+            return prompt
         if not 1 <= quantity <= 20:
             return AgentResult(reply="Please choose a quantity from 1 to 20.")
         if active:
@@ -477,6 +531,13 @@ async def guide(ctx, result, cart, advance):
         return
     if result.quick_replies in (BRANCH_CHIPS, ORDER_CHIPS, PARTY, CHIPS + [DONE]):
         return
+    if flags.get("done") and result.reply in {
+        "Order ke liye apna naam aur number bata dein.",
+        "Phone number bata dein.",
+        "Naam bata dein.",
+        "Delivery address aur koi landmark? Comma se alag likhein.",
+    }:
+        return
     if (session.pending_items or lines) and (missing := missing_details(session)):
         ask(missing.reply, missing.quick_replies)
         return
@@ -573,6 +634,14 @@ async def guide(ctx, result, cart, advance):
         session.suggestions_offered = {**flags, "active": kind, "code": item["code"]}
         chips = [chip("✅ Haan, add karo", "accept_" + kind)]
         if kind == "pairing":
+            if (
+                mains
+                and (bundle := waiter.bundle_prompt(ctx, mains[0], choices)) is not None
+            ):
+                result.reply = (result.reply + " " + bundle.reply).strip()
+                result.quick_replies = bundle.quick_replies
+                result.suggested_items = bundle.suggested_items
+                return
             question = f"Hamare customers {mains[0]['name']} ke saath {item['name']} bohat enjoy karte hain. Add kar doon?"
             if len(choices) > 1 and {i["name"].lower() for i in choices[:2]} == {
                 "raita",
@@ -595,7 +664,11 @@ async def guide(ctx, result, cart, advance):
                     chip("Malai Boti", "add_item:MENU008"),
                 ]
         else:
-            question = "Pani ya koi drink?"
+            question = (
+                f"Aap {session.party_size} log hain, har koi kya piyega?"
+                if (session.party_size or 1) >= 2
+                else "Pani ya koi drink?"
+            )
             chips = [
                 chip("💧 " + item["name"], "add_item:" + item["code"]),
                 chip("🥤 Drinks dikhao", "browse_drinks"),
@@ -610,6 +683,22 @@ async def guide(ctx, result, cart, advance):
                 else [item]
             )
         ask(question, chips)
+        return
+    if (
+        dine
+        and (session.party_size or 1) >= 2
+        and not flags.get("done")
+        and "dessert" not in flags
+        and not any(l.get("course") == "dessert" for l in lines)
+    ):
+        session.suggestions_offered = {**flags, "active": "dessert", "dessert": True}
+        ask(
+            f"Aap {session.party_size} log hain, har koi kya meetha lega?",
+            [
+                chip("Meetha dikhao", "browse_desserts"),
+                chip("Nahi, shukriya", "decline_suggestion:dessert"),
+            ],
+        )
         return
     if not session.customer_id:
         if flags.get("contact_asked") and result.reply.endswith("👍"):

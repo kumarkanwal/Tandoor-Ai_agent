@@ -57,7 +57,7 @@ async def test_widget_bundle_is_served_with_cache_headers(
         response = await client.get("/widget/urban-tandoor-widget.js")
     assert response.status_code == 200
     assert "window.widgetReady" in response.text
-    assert response.headers["cache-control"] == "public, max-age=86400"
+    assert response.headers["cache-control"] == "no-cache, must-revalidate"
 
 
 async def test_admin_upload_requires_key_and_saves_validated_image(

@@ -78,6 +78,8 @@ describe("cart and dish cards", () => {
     };
     const node = dishCards("http://localhost:8000", [dish], vi.fn(), false);
     expect(node.querySelector("img")!.alt).toBe("");
+    expect(node.querySelector("img")!.getAttribute("aria-hidden")).toBe("true");
+    expect(node.textContent?.match(/Salad/g)).toHaveLength(1);
     node.querySelector("img")!.dispatchEvent(new Event("error"));
     expect(node.querySelector("img")).toBeNull();
     expect(node.textContent).toContain("🥗");

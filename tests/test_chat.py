@@ -203,7 +203,11 @@ async def test_roman_dine_in_regression(fake_cohere, monkeypatch):
                 setattr(session, k, v)
 
     async def change(db, session, item, quantity, note, mode):
-        dish = next(i for i in items if item.casefold() in (i.menu_code.casefold(), i.name.casefold()))
+        dish = next(
+            i
+            for i in items
+            if item.casefold() in (i.menu_code.casefold(), i.name.casefold())
+        )
         line = next(
             (l for l in cart["lines"] if l["menu_code"] == dish.menu_code), None
         )
@@ -277,13 +281,18 @@ async def test_roman_dine_in_regression(fake_cohere, monkeypatch):
     await turn("3")
     assert "Baqi" in (await turn("Alag alag")).reply
     result = await turn("+ Add", "add_item:MENU079")
-    assert "raita ya salad" in result.reply and "naan" not in result.reply
+    assert "raita aur salad" in result.reply and "naan" not in result.reply
     assert "Egg Fried Rice add ho gaya!" in result.reply
     result = await turn("naan kon khata hai biryani ke saath")
-    assert "naan nahi" in result.reply and "Chicken Tikka" in result.reply
-    assert "Pani ya koi drink?" in (await turn("haan")).reply
-    assert "naam aur number" in (await turn("Mineral Water", "add_item:MENU031")).reply
-    assert "naam" not in (await turn("Bas itna hi")).reply
+    assert "naan nahi" in result.reply and "raita aur salad" in result.reply
+    assert "Chicken Tikka" in (await turn("nahi shukriya")).reply
+    assert "har koi kya piyega" in (await turn("haan")).reply
+    assert (
+        "har koi kya piyega" in (await turn("Mineral Water", "add_item:MENU031")).reply
+    )
+    result = await turn("1", "waiter_qty:MENU031:1")
+    assert "har koi kya meetha lega" in result.reply
+    assert "naam aur number" in (await turn("Bas itna hi")).reply
     for text, n in [
         ("Demo Guest, 03009998765", 1),
         ("chicken biryani 2 kar do", 2),

@@ -43,6 +43,7 @@ export function photo(
     const image = document.createElement("img");
     image.loading = "lazy";
     image.alt = "";
+    image.setAttribute("aria-hidden", "true");
     image.addEventListener("error", fallback, { once: true });
     image.src = src;
     tile.append(image);
