@@ -8,6 +8,7 @@ from app.models.base import TimestampMixin
 
 class Customer(TimestampMixin, table=True):
     __tablename__ = "customer"
+    is_demo: bool = Field(default=False, nullable=False)
     id: int | None = Field(default=None, primary_key=True)
     name: str = Field(max_length=120)
     phone: str = Field(max_length=13, unique=True, nullable=False)

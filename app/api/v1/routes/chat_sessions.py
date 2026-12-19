@@ -16,6 +16,7 @@ from app.core.timing import Timing, current_timing
 from app.dependencies.database import get_session
 from app.dependencies.rate_limit import limit_message
 from app.models import ChatMessage, ChatSession
+from app.services import business_settings
 from app.services import chat_sessions as service
 from app.services.cart import CartError, change_cart, view_cart
 from app.services.orders import mask_phone_in_text
@@ -58,7 +59,7 @@ async def create(db: Database):
     session = await service.create_session(db)
     return {
         "session_id": session.id,
-        "greeting": service.GREETING,
+        "greeting": business_settings.greeting(),
         "quick_replies": service.QUICK_REPLIES,
     }
 

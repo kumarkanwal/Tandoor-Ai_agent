@@ -78,13 +78,23 @@ def upgrade():
     )
     op.create_index("ix_order_note_order_id", "order_note", ["order_id"])
     op.add_column(
+        "support_ticket",
+        sa.Column("assigned_to", sa.Integer, sa.ForeignKey("staff_user.id")),
+    )
+    op.add_column(
+        "customer",
+        sa.Column("is_demo", sa.Boolean, nullable=False, server_default=sa.false()),
+    )
+    op.add_column(
         "customer_order",
         sa.Column("is_demo", sa.Boolean, nullable=False, server_default=sa.false()),
     )
 
 
 def downgrade():
+    op.drop_column("support_ticket", "assigned_to")
     op.drop_column("customer_order", "is_demo")
+    op.drop_column("customer", "is_demo")
     for table in (
         "order_note",
         "business_setting",

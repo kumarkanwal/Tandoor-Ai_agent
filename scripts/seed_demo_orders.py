@@ -13,15 +13,17 @@ from app.database.engine import dispose_engine
 from app.database.session import get_session_factory
 from app.models import (
     Branch,
+    ChatSession,
     Customer,
     CustomerOrder,
+    MenuAvailability,
     MenuItem,
     OrderItem,
     OrderNote,
     OrderStatusHistory,
     SupportTicket,
 )
-from app.services import business_settings
+from app.services import business_settings, staff_auth
 from app.services.billing import BillLine, calculate_bill
 
 
@@ -37,9 +39,17 @@ async def main(clear=False):
             if clear:
                 ids = [o.id for o in demos]
                 if ids:
-                    await db.execute(
-                        delete(SupportTicket).where(SupportTicket.order_id.in_(ids))
-                    )
+                    if await db.scalar(
+                        select(SupportTicket.id)
+                        .where(SupportTicket.order_id.in_(ids))
+                        .limit(1)
+                    ) or await db.scalar(
+                        select(OrderNote.id).where(OrderNote.order_id.in_(ids)).limit(1)
+                    ):
+                        raise SystemExit(
+                            "Demo orders have staff notes or tickets. Review those before clearing."
+                        )
+
                     for model in (OrderItem, OrderNote, OrderStatusHistory):
                         await db.execute(delete(model).where(model.order_id.in_(ids)))
                     await db.execute(
@@ -47,6 +57,24 @@ async def main(clear=False):
                             CustomerOrder.id.in_(ids), CustomerOrder.is_demo.is_(True)
                         )
                     )
+                await db.execute(
+                    delete(Customer).where(
+                        Customer.is_demo.is_(True),
+                        ~Customer.id.in_(
+                            select(CustomerOrder.customer_id).where(
+                                CustomerOrder.customer_id.is_not(None)
+                            )
+                        ),
+                        ~Customer.id.in_(
+                            select(ChatSession.customer_id).where(
+                                ChatSession.customer_id.is_not(None)
+                            )
+                        ),
+                    )
+                )
+                staff_auth.audit(
+                    db, None, "clear_demo", "orders", details={"count": len(ids)}
+                )
                 print("Cleared", len(ids), "demo orders.")
                 return
             if demos:
@@ -71,13 +99,21 @@ async def main(clear=False):
             for i in range(1, 31):
                 phone = f"+923000000{i:03d}"
                 c = await db.scalar(select(Customer).where(Customer.phone == phone))
-                if c and c.name != f"Demo Guest {i:02d}":
+                if c and (not c.is_demo or c.name != f"Demo Guest {i:02d}"):
                     raise SystemExit("Demo phone collision. No data was changed.")
                 if not c:
-                    c = Customer(name=f"Demo Guest {i:02d}", phone=phone)
+                    c = Customer(name=f"Demo Guest {i:02d}", phone=phone, is_demo=True)
                     db.add(c)
                     await db.flush()
                 customers.append(c)
+            availability = {
+                (a.branch_id, a.menu_item_id)
+                for a in await db.scalars(
+                    select(MenuAvailability).where(
+                        MenuAvailability.is_available.is_(True)
+                    )
+                )
+            }
             now = datetime.now(UTC)
             local = ZoneInfo("Asia/Karachi")
             for i in range(300):
@@ -97,7 +133,12 @@ async def main(clear=False):
                 ).astimezone(UTC)
                 if placed > now:
                     placed = now - timedelta(minutes=rng.randrange(1, 180))
-                picked = rng.sample(items, rng.randrange(1, min(5, len(items)) + 1))
+                available = [m for m in items if (b.id, m.id) in availability]
+                if not available:
+                    raise SystemExit("No available dishes for branch.")
+                picked = rng.sample(
+                    available, rng.randrange(1, min(5, len(available)) + 1)
+                )
                 quantities = [rng.choice([1, 1, 1, 2]) for _ in picked]
                 kind = rng.choice(["dine_in", "dine_in", "takeaway", "delivery"])
                 bill = calculate_bill(
@@ -164,6 +205,7 @@ async def main(clear=False):
                         order_id=order.id, to_status=status, changed_by="demo"
                     )
                 )
+            staff_auth.audit(db, None, "seed_demo", "orders", details={"count": 300})
             print("Created 300 demo orders.")
     finally:
         await dispose_engine()

@@ -88,6 +88,10 @@ def kitchen_order(o):
 
 async def find_order(db, id, actor, roles=ALL, lock=False):
     q = select(CustomerOrder).where(CustomerOrder.id == id)
+    if actor.role == "kitchen":
+        q = q.where(
+            CustomerOrder.status.in_(["placed", "accepted", "preparing", "ready"])
+        )
     if lock:
         q = q.with_for_update()
     o = await db.scalar(q)
@@ -139,9 +143,29 @@ async def orders(
     end: date | None = None,
     search: str | None = None,
     limit: int = Query(100, ge=1, le=500),
+    live: bool = False,
 ):
     b = scoped(actor, branch, ALL)
     q = restrict(select(CustomerOrder), CustomerOrder.branch_id, b)
+    if live:
+        q = q.where(
+            CustomerOrder.status.in_(
+                [
+                    "placed",
+                    "accepted",
+                    "preparing",
+                    "ready",
+                    "served",
+                    "picked_up",
+                    "out_for_delivery",
+                    "delivered",
+                ]
+            )
+        )
+    if actor.role == "kitchen":
+        q = q.where(
+            CustomerOrder.status.in_(["placed", "accepted", "preparing", "ready"])
+        )
     if status:
         q = q.where(CustomerOrder.status == status)
     if type:
@@ -162,7 +186,12 @@ async def orders(
                 CustomerOrder.phone.ilike("%" + search[:100] + "%"),
             )
         )
-    rows = list(await db.scalars(q.order_by(CustomerOrder.id.desc()).limit(limit)))
+    q = (
+        q.order_by(CustomerOrder.is_demo.asc(), CustomerOrder.id.desc())
+        if live
+        else q.order_by(CustomerOrder.id.desc())
+    )
+    rows = list(await db.scalars(q.limit(limit)))
     return [kitchen_order(o) for o in rows] if actor.role == "kitchen" else rows
 
 
@@ -225,7 +254,9 @@ async def order_detail(id: int, db: DB, actor: Staff):
                 .order_by(OrderStatusHistory.id)
             )
         ),
-        "notes": list(
+        "notes": []
+        if actor.role == "kitchen"
+        else list(
             await db.scalars(
                 select(OrderNote).where(OrderNote.order_id == id).order_by(OrderNote.id)
             )
@@ -495,6 +526,37 @@ async def reports(
     result["active_chats"] = await db.scalar(
         restrict(sessions, ChatSession.branch_id, b)
     )
+    msgq = restrict(
+        select(ChatMessage.session_id, ChatMessage.created_at)
+        .join(ChatSession, ChatSession.id == ChatMessage.session_id)
+        .where(
+            ChatMessage.role == "user",
+            ChatMessage.created_at >= datetime.combine(start, datetime.min.time(), PKT),
+            ChatMessage.created_at
+            < datetime.combine(end + timedelta(days=1), datetime.min.time(), PKT),
+        ),
+        ChatSession.branch_id,
+        b,
+    )
+    daily = {}
+    for sid, when in await db.execute(msgq):
+        daily.setdefault(str(when.astimezone(PKT).date()), set()).add(sid)
+    for row in result["by_day"]:
+        row["active_chats"] = len(daily.get(row["day"], set()))
+    prior_now = datetime.now(UTC) - timedelta(days=1)
+    prior_q = restrict(
+        select(func.count(func.distinct(ChatMessage.session_id)))
+        .join(ChatSession, ChatSession.id == ChatMessage.session_id)
+        .where(
+            ChatMessage.role == "user",
+            ChatMessage.created_at >= prior_now - timedelta(minutes=15),
+            ChatMessage.created_at < prior_now,
+        ),
+        ChatSession.branch_id,
+        b,
+    )
+    result["previous_active_chats"] = await db.scalar(prior_q)
+
     return result
 
 
@@ -646,7 +708,8 @@ async def tickets(db: DB, actor: Staff, branch: int | None = None):
 
 
 class TicketBody(BaseModel):
-    status: Literal["open", "resolved"]
+    status: Literal["open", "resolved"] | None = None
+    assigned_to: int | None = None
 
 
 @router.patch("/tickets/{id}")
@@ -658,8 +721,24 @@ async def ticket(id: int, body: TicketBody, db: DB, actor: Staff):
     if actor.branch_id and s.branch_id != actor.branch_id:
         raise HTTPException(403, "Outside branch.")
     scoped(actor)
-    row.status = body.status
-    await changed(db, actor, "status", "ticket", id, {"status": body.status})
+    if body.status is not None:
+        row.status = body.status
+    if "assigned_to" in body.model_fields_set:
+        if body.assigned_to is not None:
+            assignee = await db.get(StaffUser, body.assigned_to)
+            if (
+                not assignee
+                or not assignee.is_active
+                or assignee.role not in MANAGE
+                or (
+                    assignee.branch_id is not None and assignee.branch_id != s.branch_id
+                )
+            ):
+                raise HTTPException(422, "Choose a manager for this branch.")
+        row.assigned_to = body.assigned_to
+    await changed(
+        db, actor, "update", "ticket", id, body.model_dump(exclude_unset=True)
+    )
     return row
 
 
@@ -788,3 +867,50 @@ async def audit_log(
     if action:
         q = q.where(AuditLog.action == action)
     return list(await db.scalars(q.order_by(AuditLog.id.desc()).limit(500)))
+
+
+@router.get("/assignees")
+async def assignees(db: DB, actor: Staff):
+    scoped(actor)
+    q = select(StaffUser).where(
+        StaffUser.is_active.is_(True), StaffUser.role.in_(MANAGE)
+    )
+    if actor.branch_id is not None:
+        q = q.where(
+            or_(StaffUser.branch_id.is_(None), StaffUser.branch_id == actor.branch_id)
+        )
+    return [
+        {"id": u.id, "name": u.name, "branch_id": u.branch_id}
+        for u in await db.scalars(q)
+    ]
+
+
+@router.put("/pairings/{id}")
+async def edit_pairing(id: int, body: PairBody, db: DB, actor: Staff):
+    scoped(actor)
+    if actor.branch_id is not None:
+        raise HTTPException(403, "Global pairings require an all-branch account.")
+    row = await db.get(MenuPairing, id)
+    if not row:
+        raise HTTPException(404, "Pairing not found.")
+    if (
+        body.menu_item_id == body.paired_item_id
+        or not await db.get(MenuItem, body.menu_item_id)
+        or not await db.get(MenuItem, body.paired_item_id)
+    ):
+        raise HTTPException(422, "Select two different dishes.")
+    duplicate = await db.scalar(
+        select(MenuPairing.id).where(
+            MenuPairing.menu_item_id == body.menu_item_id,
+            MenuPairing.paired_item_id == body.paired_item_id,
+            MenuPairing.id != id,
+        )
+    )
+    if duplicate:
+        raise HTTPException(409, "Pairing already exists.")
+    for k, v in body.model_dump().items():
+        setattr(row, k, v)
+    await changed(db, actor, "update", "pairing", id)
+    menu_cache.invalidate()
+    await menu_cache.refresh()
+    return row

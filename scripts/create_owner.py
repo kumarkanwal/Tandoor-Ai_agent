@@ -20,7 +20,7 @@ async def main():
         raise SystemExit("Invalid owner email.")
     try:
         async with get_session_factory()() as db:
-            if await db.scalar(select(StaffUser.id).where(StaffUser.role == "owner")):
+            if await db.scalar(select(StaffUser.id).where(StaffUser.role == "owner",StaffUser.is_active.is_(True))):
                 raise SystemExit("An owner already exists.")
             user = StaffUser(
                 name="Owner",

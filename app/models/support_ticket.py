@@ -15,3 +15,4 @@ class SupportTicket(TimestampMixin, table=True):
     type: str = Field(max_length=20)
     message: str
     status: str = Field(default="open", max_length=20)
+    assigned_to: int | None = Field(default=None, foreign_key="staff_user.id")
