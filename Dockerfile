@@ -26,6 +26,7 @@ COPY data/*.docx data/Urban_Tandoor_Complete_Menu_Catalog.xlsx data/
 COPY widget/demo widget/demo
 COPY --from=widget /widget/dist widget/dist
 COPY --from=admin /admin/dist admin/dist
+RUN chmod -R a+rX app scripts alembic data widget admin && chmod a+r alembic.ini
 LABEL com.kanwalkumar.project=tandoor
 USER tandoor
 HEALTHCHECK --interval=10s --timeout=4s --start-period=30s --retries=4 CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"
