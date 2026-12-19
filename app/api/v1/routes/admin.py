@@ -7,15 +7,15 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.dependencies.admin import require_admin
 from app.dependencies.database import get_session
+from app.dependencies.staff_session import legacy_admin
 from app.models import MenuItem, MenuPairing
 from app.services import admin as service
 from app.services import menu_images
 from app.services.cart import CartError
 
 router = APIRouter(
-    prefix="/admin", tags=["admin"], dependencies=[Depends(require_admin)]
+    prefix="/admin", tags=["admin"], dependencies=[Depends(legacy_admin)]
 )
 Database = Annotated[AsyncSession, Depends(get_session)]
 

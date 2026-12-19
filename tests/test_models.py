@@ -21,6 +21,7 @@ from app.models import (
 )
 
 EXPECTED_TABLES = {
+    "staff_user","staff_session","audit_log","business_setting","order_note",
     "branch",
     "branch_stock",
     "chat_session",
@@ -66,10 +67,13 @@ def test_all_models_are_imported_and_registered() -> None:
 
 def test_each_table_has_an_integer_primary_key() -> None:
     for table in SQLModel.metadata.tables.values():
+        if table.name=="business_setting":
+            assert [c.name for c in table.primary_key.columns]==["key"]
+            continue
         primary_key_columns = list(table.primary_key.columns)
         assert [column.name for column in primary_key_columns] == ["id"]
         assert isinstance(primary_key_columns[0].type.python_type, type)
-        expected_type = UUID if table.name == "chat_session" else int
+        expected_type = UUID if table.name in {"chat_session","staff_session"} else int
         assert primary_key_columns[0].type.python_type is expected_type
 
 

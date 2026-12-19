@@ -47,7 +47,9 @@ async def create_session(db: AsyncSession) -> ChatSession:
     session = ChatSession()
     db.add(session)
     await db.flush()
-    db.add(ChatMessage(session_id=session.id, role="assistant", content=GREETING))
+    from app.services.business_settings import greeting
+
+    db.add(ChatMessage(session_id=session.id, role="assistant", content=greeting()))
     await db.commit()
     return session
 

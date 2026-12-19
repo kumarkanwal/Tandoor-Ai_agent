@@ -17,7 +17,7 @@ from app.api.v1.router import router as api_v1_router
 from app.core.config import get_settings
 from app.database.engine import dispose_engine, get_engine
 from app.database.session import get_session_factory
-from app.services import menu_cache
+from app.services import business_settings, menu_cache
 from app.services.chat_sessions import cleanup_expired
 
 logger = logging.getLogger(__name__)
@@ -49,6 +49,8 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     try:
         async with get_engine().connect() as connection:
             await connection.execute(text("SELECT 1"))
+        async with get_session_factory()() as db:
+            await business_settings.refresh(db)
         await menu_cache.refresh()
     except Exception as exc:  # noqa: BLE001 - retain SQL fallback if startup fails
         logger.warning("Menu warmup failed: %s", type(exc).__name__)
@@ -84,7 +86,7 @@ app.add_middleware(
     ],
     allow_credentials=False,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "X-Admin-Key"],
+    allow_headers=["Content-Type", "X-Admin-Key", "X-Requested-With"],
 )
 
 app.include_router(health_router)

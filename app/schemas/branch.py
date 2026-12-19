@@ -37,6 +37,7 @@ class BranchUpdate(BaseModel):
 
 
 class BranchRead(BaseModel):
+    phone: str | None = None
     model_config = ConfigDict(from_attributes=True)
 
     id: int

@@ -15,6 +15,8 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    owner_email: str | None = None
+    owner_password: SecretStr | None = None
     database_url: SecretStr | None = None
     staff_api_key: SecretStr | None = None
     admin_api_key: SecretStr | None = None

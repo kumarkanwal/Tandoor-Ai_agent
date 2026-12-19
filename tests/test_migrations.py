@@ -60,6 +60,7 @@ def test_alembic_configuration_uses_project_migration_directory() -> None:
 
 def test_all_model_tables_are_available_to_alembic() -> None:
     all_tables = EXPECTED_TABLES | {
+        "staff_user","staff_session","audit_log","business_setting","order_note",
         "customer_order",
         "customer_order_item",
         "complaint",

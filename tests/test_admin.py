@@ -25,7 +25,7 @@ from app.services.cart import CartError
 )
 async def test_existing_writes_require_admin(path: str, monkeypatch) -> None:
     monkeypatch.setattr(
-        "app.dependencies.admin.get_settings",
+        "app.services.staff_auth.get_settings",
         lambda: SimpleNamespace(admin_api_key=SecretStr("test-secret")),
     )
     async with httpx.AsyncClient(
@@ -37,7 +37,7 @@ async def test_existing_writes_require_admin(path: str, monkeypatch) -> None:
 
 async def test_admin_header_enforced_and_valid_key_allowed(monkeypatch) -> None:
     monkeypatch.setattr(
-        "app.dependencies.admin.get_settings",
+        "app.services.staff_auth.get_settings",
         lambda: SimpleNamespace(admin_api_key=SecretStr("test-secret")),
     )
     listing = AsyncMock(return_value=[])
@@ -69,7 +69,7 @@ async def test_admin_header_enforced_and_valid_key_allowed(monkeypatch) -> None:
 
 async def test_invalid_transition_returns_conflict(monkeypatch) -> None:
     monkeypatch.setattr(
-        "app.dependencies.admin.get_settings",
+        "app.services.staff_auth.get_settings",
         lambda: SimpleNamespace(admin_api_key=SecretStr("test-secret")),
     )
     monkeypatch.setattr(

@@ -13,6 +13,7 @@ class CustomerOrder(TimestampMixin, table=True):
     __table_args__ = (Index("ix_customer_order_branch_status", "branch_id", "status"),)
 
     id: int | None = Field(default=None, primary_key=True)
+    is_demo: bool = Field(default=False, nullable=False)
     reference: str = Field(max_length=64, unique=True, nullable=False)
     branch_id: int = Field(foreign_key="branch.id")
     customer_name: str = Field(max_length=120)

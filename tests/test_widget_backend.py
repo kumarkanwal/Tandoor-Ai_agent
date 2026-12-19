@@ -64,7 +64,7 @@ async def test_admin_upload_requires_key_and_saves_validated_image(
     monkeypatch, tmp_path
 ) -> None:
     monkeypatch.setattr(
-        "app.dependencies.admin.get_settings",
+        "app.services.staff_auth.get_settings",
         lambda: SimpleNamespace(admin_api_key=SecretStr("secret")),
     )
     monkeypatch.setattr(menu_images, "ROOT", tmp_path)

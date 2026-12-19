@@ -1,3 +1,10 @@
+from app.models.admin_panel import (
+    AuditLog,
+    BusinessSetting,
+    OrderNote,
+    StaffSession,
+    StaffUser,
+)
 from app.models.branch import Branch
 from app.models.branch_stock import BranchStock
 from app.models.cart_item import CartItem
@@ -22,9 +29,11 @@ from app.models.supplier import Supplier
 from app.models.support_ticket import SupportTicket
 
 __all__ = [
+    "AuditLog",
     "Branch",
     "BranchOrderCounter",
     "BranchStock",
+    "BusinessSetting",
     "CartItem",
     "ChatMessage",
     "ChatSession",
@@ -40,9 +49,12 @@ __all__ = [
     "MenuItem",
     "MenuPairing",
     "OrderItem",
+    "OrderNote",
     "OrderStatusHistory",
     "RecipeItem",
     "RestaurantDocument",
+    "StaffSession",
+    "StaffUser",
     "StockMovement",
     "Supplier",
     "SupportTicket",

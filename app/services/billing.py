@@ -33,6 +33,9 @@ class Bill:
 def calculate_bill(
     lines: Iterable[BillLine], order_type: str | None, settings: BillSettings
 ) -> Bill:
+    from app.services.business_settings import effective
+
+    settings = effective(settings)
     subtotal = sum((line.unit_price * line.quantity for line in lines), Decimal(0))
     gst = (subtotal * settings.gst_rate).quantize(Decimal(1), rounding=ROUND_HALF_UP)
     delivery = order_type == "delivery"

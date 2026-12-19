@@ -11,6 +11,7 @@ from app.schemas.branch import (
     BranchUpdate,
 )
 from app.services import branch as branch_service
+from app.services import business_settings
 
 router = APIRouter(prefix="/branches", tags=["branches"])
 SessionDependency = Annotated[AsyncSession, Depends(get_session)]
@@ -30,7 +31,14 @@ async def list_branches(
         is_active=is_active,
     )
     return BranchListResponse(
-        items=[BranchRead.model_validate(branch) for branch in branches],
+        items=[
+            BranchRead.model_validate(branch).model_copy(
+                update={
+                    "phone": business_settings.VALUES.get(f"BRANCH_PHONE_{branch.id}")
+                }
+            )
+            for branch in branches
+        ],
         total=total,
         limit=limit,
         offset=offset,
@@ -49,7 +57,9 @@ async def get_branch(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Branch not found.",
         ) from exc
-    return BranchRead.model_validate(branch)
+    return BranchRead.model_validate(branch).model_copy(
+        update={"phone": business_settings.VALUES.get(f"BRANCH_PHONE_{branch.id}")}
+    )
 
 
 @router.post(
