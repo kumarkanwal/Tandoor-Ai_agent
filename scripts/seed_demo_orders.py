@@ -96,16 +96,22 @@ async def main(clear=False):
             if not branches or len(items) < 3:
                 raise SystemExit("Active branches and priced menu items required.")
             customers = []
-            for i in range(1, 31):
+            for i in range(1, 1000):
                 phone = f"+923000000{i:03d}"
-                c = await db.scalar(select(Customer).where(Customer.phone == phone))
-                if c and (not c.is_demo or c.name != f"Demo Guest {i:02d}"):
-                    raise SystemExit("Demo phone collision. No data was changed.")
-                if not c:
-                    c = Customer(name=f"Demo Guest {i:02d}", phone=phone, is_demo=True)
-                    db.add(c)
-                    await db.flush()
+                if await db.scalar(select(Customer.id).where(Customer.phone == phone)):
+                    continue
+                c = Customer(
+                    name=f"Demo Guest {len(customers) + 1:02d}",
+                    phone=phone,
+                    is_demo=True,
+                )
+                db.add(c)
+                await db.flush()
                 customers.append(c)
+                if len(customers) == 30:
+                    break
+            if len(customers) < 30:
+                raise SystemExit("Not enough unused demo phone numbers.")
             availability = {
                 (a.branch_id, a.menu_item_id)
                 for a in await db.scalars(
