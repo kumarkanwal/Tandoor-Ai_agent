@@ -43,6 +43,19 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+  admin-tests:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: admin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
   docker-build:
     runs-on: ubuntu-latest
     steps:
@@ -50,7 +63,7 @@ jobs:
       - run: docker build -t tandoor-api:ci .
   deploy:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [backend-tests, widget-tests, docker-build]
+    needs: [backend-tests, widget-tests, admin-tests, docker-build]
     runs-on: ubuntu-latest
     concurrency: deploy-tandoor
     timeout-minutes: 20

@@ -153,3 +153,17 @@ def demo(request: Request):
         Path(__file__).resolve().parents[1] / "widget" / "demo" / name,
         headers={"Cache-Control": "no-store"},
     )
+
+
+@app.get("/admin", include_in_schema=False)
+@app.get("/admin/{path:path}", include_in_schema=False)
+def admin_spa(path: str = ""):
+    from fastapi import HTTPException
+    root=Path(__file__).resolve().parents[1]/"admin"/"dist"
+    target=(root/path).resolve()
+    if not target.is_relative_to(root.resolve()):raise HTTPException(404)
+    if target.is_file():
+        return FileResponse(target,headers={"Cache-Control":"public, max-age=31536000, immutable"} if path.startswith("assets/") else {"Cache-Control":"no-store"})
+    if path.startswith("assets/"):raise HTTPException(404)
+    if not (root/"index.html").is_file():raise HTTPException(404,"Admin has not been built.")
+    return FileResponse(root/"index.html",headers={"Cache-Control":"no-store"})

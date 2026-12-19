@@ -1,3 +1,10 @@
+FROM node:22-alpine AS admin
+WORKDIR /admin
+COPY admin/package*.json ./
+RUN npm ci
+COPY admin/ .
+RUN npm run build
+
 FROM node:22-alpine AS widget
 WORKDIR /widget
 COPY widget/package*.json ./
@@ -18,6 +25,7 @@ COPY scripts scripts
 COPY data/*.docx data/Urban_Tandoor_Complete_Menu_Catalog.xlsx data/
 COPY widget/demo widget/demo
 COPY --from=widget /widget/dist widget/dist
+COPY --from=admin /admin/dist admin/dist
 LABEL com.kanwalkumar.project=tandoor
 USER tandoor
 HEALTHCHECK --interval=10s --timeout=4s --start-period=30s --retries=4 CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"

@@ -20,3 +20,9 @@
 data/menu_images
 static/menu/*
 **/tests
+
+!admin/package*.json
+!admin/src/**
+!admin/index.html
+!admin/tsconfig*.json
+!admin/vite.config.ts
