@@ -193,13 +193,13 @@ async def reply(ctx, text, action, cart, change):
                 async with ctx.db.begin_nested():
                     for code, base in last["base"].items():
                         await change(ctx.db, session, code, base + qty, None, "update")
-                name = "Raita aur salad"
+                reply = f"✅ Raita aur salad ki quantity {qty} kar di."
             else:
                 code = request["code"]
                 if action and action.split(":")[1] != code:
                     return AgentResult("Pehle quantity bata dein.")
                 await change(ctx.db, session, code, qty, None, "add")
-                name = request["name"]
+                reply = f"✅ {qty} {request['name']} add ho gaya!"
             session.suggestions_offered = {
                 **session.suggestions_offered,
                 "quantity_request": None,
@@ -207,7 +207,7 @@ async def reply(ctx, text, action, cart, change):
                 "bundle_edit_offer": False,
                 "active": None,
             }
-            return AgentResult(f"✅ {qty} {name} add ho gaya!")
+            return AgentResult(reply)
     return None
 
 

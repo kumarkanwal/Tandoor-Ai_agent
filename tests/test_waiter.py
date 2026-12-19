@@ -213,7 +213,9 @@ async def test_both_requires_acceptance_then_adds_suggested_quantities(
     result = await turn("Quantity badlein", "waiter_change:bundle")
     assert result.reply == "Kitne?"
     assert [c["label"] for c in result.quick_replies] == ["2", "4", "Khud batata hoon"]
-    await turn("4", "waiter_qty:bundle:4")
+    updated = await turn("4", "waiter_qty:bundle:4")
+    assert "quantity 4 kar di" in updated.reply
+    assert "add ho gaya" not in updated.reply
     assert calls[-2:] == [("SIDE-RAITA", 4, "update"), ("SIDE-SALAD", 4, "update")]
 
 
