@@ -81,7 +81,7 @@ async def test_suggestion_cannot_be_offered_twice() -> None:
         await record_suggestion(context, "free_delivery", False)
 
 
-async def test_ambiguous_item_lists_real_options_and_prices() -> None:
+async def test_ambiguous_item_lists_real_options_without_prices() -> None:
     db = AsyncMock()
     choices = [
         SimpleNamespace(name="Chicken Karahi", menu_code="CK", price_pkr=700),
@@ -90,8 +90,9 @@ async def test_ambiguous_item_lists_real_options_and_prices() -> None:
     db.scalars.return_value = Mock(all=Mock(return_value=choices))
     with pytest.raises(CartError) as error:
         await resolve_item(db, "Karahi")
-    assert "Chicken Karahi (PKR 700)" in str(error.value)
-    assert "Mutton Karahi (PKR 1200)" in str(error.value)
+    assert "Chicken Karahi" in str(error.value)
+    assert "Mutton Karahi" in str(error.value)
+    assert "PKR" not in str(error.value)
 
 
 async def test_cancelling_accepted_order_opens_ticket() -> None:

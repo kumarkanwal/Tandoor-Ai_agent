@@ -147,6 +147,6 @@ async def test_edit_dismisses_pending_offer(setup):
     cart["lines"][0]["quantity"] = 1
     cart["bill"] = {"subtotal": 420, "total": 483}
     await guided.guide(ctx, result, cart, True)
-    assert result.reply == "✅ Chicken Biryani ab 1 hai. Cart: 1 item · Rs 420"
+    assert result.reply == "✅ Chicken Biryani ab 1 hai."
     assert not ctx.session.suggestions_offered.get("active")
     assert result.quick_replies == guided.CHECKOUT

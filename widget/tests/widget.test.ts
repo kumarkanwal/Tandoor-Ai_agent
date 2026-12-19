@@ -28,10 +28,12 @@ it.each(["floating", "centered"] as const)("shows a top cart ribbon and closes i
   const area = root.querySelector(".cart-area")!;
   expect(area.previousElementSibling?.classList.contains("header")).toBe(true);
   expect(area.nextElementSibling?.classList.contains("messages")).toBe(true);
-  expect(area.textContent).toContain("1 item · Rs 1,200");
+  expect(area.querySelector(".cart-bar")?.textContent).toContain("1 item");
+  expect(area.querySelector(".cart-bar")?.textContent).not.toContain("Rs");
   expect(area.textContent).toContain("+1 Chicken Tikka");
   (area.querySelector(".cart-bar") as HTMLButtonElement).click();
   expect(area.querySelector(".cart-body")?.textContent).toContain("Delivery fee");
+  expect(area.querySelector(".cart-body")?.textContent).toContain("Rs 1,380");
   (root.querySelector(".messages") as HTMLElement).click();
   expect(area.querySelector(".cart-body")).toBeNull();
   expect(empty.lines).toHaveLength(0);

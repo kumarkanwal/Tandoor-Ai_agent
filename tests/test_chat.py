@@ -250,7 +250,11 @@ async def test_roman_dine_in_regression(fake_cohere, monkeypatch):
         result, _ = await chat.send_message(
             db, session, text, action, initial_cart=cart
         )
+        from app.services.chat_pricing import contains_money
+
         assert session.language == "roman_ur"
+        if not result.receipt:
+            assert not contains_money(result.reply)
         assert not any(
             x in result.reply
             for x in (
@@ -269,7 +273,7 @@ async def test_roman_dine_in_regression(fake_cohere, monkeypatch):
     assert "Yeh options" in (await turn("Rice", "browse_rice")).reply
     await turn("+ Add", "add_item:MENU001")
     await turn("Dine-in", "set_order_type:dine_in")
-    assert "Rs 100" in (await turn("PECHS", "set_branch:UTG-KHI-001")).reply
+    assert "add ho gaya" in (await turn("PECHS", "set_branch:UTG-KHI-001")).reply
     await turn("3")
     assert "Baqi" in (await turn("Alag alag")).reply
     result = await turn("+ Add", "add_item:MENU079")

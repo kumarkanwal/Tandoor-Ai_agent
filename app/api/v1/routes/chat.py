@@ -10,6 +10,8 @@ from app.ai.agent import run_agent
 from app.ai.cohere_client import AIConfigurationError, AIProviderError
 from app.dependencies.database import get_session
 from app.schemas.chat import ChatRequest, ChatResponse, ToolUse
+from app.services.chat_pricing import message_without_money, price_subject
+from app.services.chat_sessions import detect_language
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 SessionDependency = Annotated[AsyncSession, Depends(get_session)]
@@ -42,7 +44,9 @@ async def chat(request: ChatRequest, session: SessionDependency) -> ChatResponse
         ) from exc
     return ChatResponse(
         conversation_id=conversation_id,
-        reply=result.reply,
+        reply=result.reply
+        if price_subject(request.message) is not None
+        else message_without_money(result.reply, detect_language(request.message)),
         tools_used=[ToolUse(**tool) for tool in result.tools_used],
     )
 

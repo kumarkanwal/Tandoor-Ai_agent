@@ -92,7 +92,7 @@ async def test_duplicate_confirmation_returns_existing_order() -> None:
     db.add.assert_not_called()
 
 
-async def test_delivery_below_minimum_reports_shortfall(monkeypatch) -> None:
+async def test_delivery_below_minimum_reports_required_minimum(monkeypatch) -> None:
     session = ChatSession(
         branch_id=1,
         order_type="delivery",
@@ -107,12 +107,13 @@ async def test_delivery_below_minimum_reports_shortfall(monkeypatch) -> None:
         AsyncMock(
             return_value={
                 "lines": [{"menu_item_id": 1}],
-                "bill": {"delivery_shortfall": 25},
+                "bill": {"subtotal": 475, "delivery_shortfall": 25},
             }
         ),
     )
-    with pytest.raises(CartError, match="25 more"):
+    with pytest.raises(orders.DeliveryMinimumError) as error:
         await orders.current_review(db, session, SimpleNamespace())
+    assert error.value.minimum == 500
 
 
 def test_status_transition_records_history_and_guards_staff_cancellation() -> None:

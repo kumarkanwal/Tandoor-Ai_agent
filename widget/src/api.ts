@@ -38,7 +38,7 @@ export interface Cart {
 export interface Order {
   order_number: string;
   status: string;
-  total: Money;
+  total?: Money;
   payment_method: string;
 }
 export interface SessionState {

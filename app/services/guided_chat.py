@@ -480,9 +480,6 @@ async def guide(ctx, result, cart, advance):
     if (session.pending_items or lines) and (missing := missing_details(session)):
         ask(missing.reply, missing.quick_replies)
         return
-    if result.reply.startswith("✅"):
-        count = sum(l["quantity"] for l in lines)
-        result.reply += f" Cart: {count} item{'s' if count != 1 else ''} · {money(cart['bill']['subtotal'])}"
     edited = flags.pop("edited", False)
     if edited:
         session.suggestions_offered = flags

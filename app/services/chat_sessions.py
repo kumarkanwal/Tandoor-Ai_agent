@@ -24,9 +24,13 @@ from app.models import (
     MenuAvailability,
     MenuItem,
 )
-from app.services import guided_chat, menu_cache
+from app.services import chat_pricing, guided_chat, menu_cache
 from app.services.cart import CartError, cart_snapshot, view_cart
-from app.services.orders import confirmation_token, mask_phone_in_text
+from app.services.orders import (
+    DeliveryMinimumError,
+    confirmation_token,
+    mask_phone_in_text,
+)
 
 GREETING = "Assalam-o-Alaikum! Welcome to Urban Tandoor & Grill 🔥 Aaj kya khana pasand karenge? Something spicy, rice, ya hamari famous dishes?"
 from app.ai.router import CHIPS, browse, faq, route_message, semantic_route
@@ -262,8 +266,20 @@ async def send_message(
         initial_cart = await view_cart(db, session, get_settings())
     settings = get_settings()
     context = ToolContext(session, db, settings)
+    subject = chat_pricing.price_subject(text) if not action else None
+    allow_money = subject is not None
     try:
-        result = await guided_chat.handle(context, text, action, initial_cart)
+        result = (
+            await chat_pricing.price_answer(context, subject)
+            if subject is not None
+            else await guided_chat.handle(context, text, action, initial_cart)
+        )
+    except DeliveryMinimumError as error:
+        result = AgentResult(
+            chat_pricing.delivery_minimum_message(error.minimum, language),
+            quick_replies=guided_chat.CHECKOUT,
+        )
+        allow_money = True
     except CartError as error:
         result = AgentResult(str(error))
     advance = result is not None
@@ -357,9 +373,14 @@ async def send_message(
         else await view_cart(db, session, settings)
     )
     try:
-        await guided_chat.guide(
-            context, result, final_cart, advance or bool(result.tools_used)
-        )
+        if subject is None:
+            await guided_chat.guide(
+                context, result, final_cart, advance or bool(result.tools_used)
+            )
+    except DeliveryMinimumError as error:
+        result.reply = chat_pricing.delivery_minimum_message(error.minimum, language)
+        result.quick_replies = guided_chat.CHECKOUT
+        allow_money = True
     except CartError as error:
         result.reply = str(error)
         result.quick_replies = guided_chat.CHECKOUT
@@ -447,11 +468,10 @@ async def send_message(
     elif result.order:
         cod = result.order.get("payment_method") == "cash_on_delivery"
         number = result.order["order_number"]
-        total = guided_chat.money(result.order["total"])
         if language == "en":
-            result.reply = f"Your order {number} is placed. Total: {total}. Please {'pay cash on delivery' if cod else 'pay at the counter'}."
+            result.reply = f"Your order {number} is placed. Please {'pay cash on delivery' if cod else 'pay at the counter'}."
         else:
-            result.reply = f"Aap ka order {number} ho gaya. Total: {total}. {'Delivery par cash' if cod else 'Counter par'} ada karein."
+            result.reply = f"Aap ka order {number} ho gaya. {'Delivery par cash' if cod else 'Counter par'} ada karein."
     if token:
         result.reply = result.reply.replace(token, "[hidden]")
     result.reply = re.sub(
@@ -474,6 +494,12 @@ async def send_message(
         result.reply = guided_chat.english_reply(result.reply)
     elif advance or not result.tools_used:
         result.reply = guided_chat.roman_reply(result.reply)
+    if not getattr(result, "receipt", None) and not allow_money:
+        result.reply = chat_pricing.message_without_money(result.reply, language)
+    result.quick_replies = [
+        chip for chip in result.quick_replies
+        if not chat_pricing.contains_money(chip["label"] if isinstance(chip, dict) else chip)
+    ]
     result.reply = re.sub(
         r"\b(?:PKR|Rs\.?)\s*(\d+(?:,\d{3})*(?:\.\d+)?)",
         lambda m: guided_chat.money(m[1].replace(",", "")),

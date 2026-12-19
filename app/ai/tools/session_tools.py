@@ -425,7 +425,6 @@ async def get_order_status(ctx: ToolContext, order_number: str, phone: str):
         "order_number": order.order_number,
         "status": order.status,
         "phone": mask_phone(order.phone),
-        "total": order.total_pkr,
     }
 
 

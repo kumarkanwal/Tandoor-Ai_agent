@@ -93,6 +93,7 @@ describe("cart and dish cards", () => {
     const node = orderCard(order, null, "PECHS", track);
     expect(node.textContent).toContain("UTG-PECHS-000123");
     expect(node.textContent).toContain("Pay at counter");
+    expect(node.textContent).not.toContain("Rs");
     node.querySelector("button")!.click();
     expect(track).toHaveBeenCalledWith(order.order_number);
   });

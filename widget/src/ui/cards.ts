@@ -117,7 +117,7 @@ export function cartPanel(
     element(
       "span",
       "",
-      `🛒  ${count} ${count === 1 ? "item" : "items"} · ${money(cart.bill.subtotal)}`,
+      `🛒  ${count} ${count === 1 ? "item" : "items"}`,
     ),
     element("span", "chevron", expanded ? "⌃" : "⌄"),
   );
@@ -202,7 +202,6 @@ export function orderCard(
       [
         branchName,
         type,
-        money(order.total),
         paymentLabel(type, order.payment_method),
         `Status: ${order.status}`,
       ]

@@ -76,14 +76,12 @@ async def resolve_item(
                 ).all()
             )
             if alternatives:
-                choices = ", ".join(
-                    f"{item.name} (PKR {item.price_pkr})" for item in alternatives
-                )
+                choices = ", ".join(item.name for item in alternatives)
                 raise CartError(
                     f"That item is unavailable at this branch. Available alternatives: {choices}."
                 )
     if len(items) != 1:
-        choices = ", ".join(f"{i.name} (PKR {i.price_pkr})" for i in items)
+        choices = ", ".join(i.name for i in items)
         raise CartError(
             f"Please choose: {choices}"
             if choices

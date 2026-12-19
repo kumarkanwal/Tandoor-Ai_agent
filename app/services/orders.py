@@ -27,6 +27,12 @@ from app.models import (
 from app.services.cart import CartError, view_cart
 
 
+class DeliveryMinimumError(CartError):
+    def __init__(self, minimum):
+        super().__init__("Delivery minimum not met.")
+        self.minimum = minimum
+
+
 def normalize_phone(phone: str) -> str:
     compact = re.sub(r"[\s-]", "", phone)
     if re.fullmatch(r"03\d{9}", compact):
@@ -141,8 +147,8 @@ async def current_review(
     if missing:
         return {"missing_fields": missing, "cart": cart}
     if cart["bill"]["delivery_shortfall"] > 0:
-        raise CartError(
-            f"Delivery needs PKR {cart['bill']['delivery_shortfall']} more in food items."
+        raise DeliveryMinimumError(
+            cart["bill"]["subtotal"] + cart["bill"]["delivery_shortfall"]
         )
     ids = [line["menu_item_id"] for line in cart["lines"]]
     available = (
